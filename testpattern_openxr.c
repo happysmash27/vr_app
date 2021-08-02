@@ -13,14 +13,14 @@ int create_openxr_instance(XrInstance *instance){
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
      if (XR_FAILED(xrCreateInstance(&create_info, instance))){
-	  fprintf(stderr, "Could not initialise instance!");
+	  fprintf(stderr, "Could not initialise instance!\n");
 	  return 1;
      }
 }
 
 int destroy_openxr_instance(XrInstance *instance){
      if(XR_FAILED(xrDestroyInstance(*instance))){
-	  fprintf(stderr, "Could not destroy instance.");
+	  fprintf(stderr, "Could not destroy instance.\n");
 	  return 1;
      }
 }
