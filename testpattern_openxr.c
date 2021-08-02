@@ -7,10 +7,7 @@
 
 static volatile int running = 1;
 
-int create_openxr_instance(XrInstance *instance_ptr){
-     XrInstance instance = XR_NULL_HANDLE;
-     instance_ptr = &instance;
-     
+int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
      create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
      create_info.createFlags = 0;
@@ -46,9 +43,11 @@ int main (int argc, char **argv) {
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
      //"A typical OpenXR program begins with a call to create an instance which establishes a connection to a runtime. "
-     XrInstance *xr_instance;
-     if(create_openxr_instance(xr_instance)){
+     XrInstance xr_instance = XR_NULL_HANDLE;
+     if(init_openxr_instance(&xr_instance)){
 	  exit(EXIT_FAILURE);
+     } else {
+	  fprintf(stderr, "Instance created successfully.\n");
      }
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
      //create_openxr_system();
@@ -62,5 +61,5 @@ int main (int argc, char **argv) {
 	  //Process events. 
 	  
      //}
-     destroy_openxr_instance(xr_instance);
+     destroy_openxr_instance(&xr_instance);
 }
