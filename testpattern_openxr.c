@@ -32,6 +32,19 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
      }
 }
 
+int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
+     XrSystemGetInfo get_info;
+     get_info.type = XR_TYPE_SYSTEM_GET_INFO;
+     get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+     if(XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id))){
+	  fprintf(stderr, "Could not get system");
+	  return 1;
+     }
+     //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
+     //So, probably not using this. 
+     //fprintf(stderr, "System ID: %lu\n", &system_id);
+}
+
 int main (int argc, char **argv) {
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
@@ -44,7 +57,10 @@ int main (int argc, char **argv) {
      }
      
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
-     //create_openxr_system();
+     XrSystemId xr_system_id;
+     if(create_openxr_system(&xr_instance, &xr_system_id)){
+	  exit(EXIT_FAILURE);
+     }
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
