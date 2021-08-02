@@ -19,7 +19,8 @@ int init_openxr_instance(XrInstance *instance_ptr){
      create_info.enabledApiLayerCount = 0;
      create_info.enabledExtensionCount = 0;
      //Keep getting uninitialised value errors. Maybe setting strings will help?
-     //Test first
+     create_info.applicationInfo.engineName[0] = '\0';
+     //Testing
      fprintf(stderr, "Engine name: %s\n", create_info.applicationInfo.engineName);
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
