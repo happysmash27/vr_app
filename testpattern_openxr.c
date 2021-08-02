@@ -25,8 +25,8 @@ int init_openxr_instance(XrInstance *instance_ptr){
      }
 }
 
-int destroy_openxr_instance(XrInstance *instance){
-     if(XR_FAILED(xrDestroyInstance(*instance))){
+int destroy_openxr_instance(XrInstance *instance_ptr){
+     if(XR_FAILED(xrDestroyInstance(*instance_ptr))){
 	  fprintf(stderr, "Could not destroy instance.\n");
 	  return 1;
      }
