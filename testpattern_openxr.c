@@ -11,19 +11,12 @@ int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
      create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
      create_info.createFlags = 0;
-     //fprintf(stderr, "Create flags: %ld\n", create_info.createFlags);
      strncpy(create_info.applicationInfo.applicationName, "OpenXR Test Pattern", XR_MAX_APPLICATION_NAME_SIZE);
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
 
-     create_info.next = NULL;
      create_info.enabledApiLayerCount = 0;
      create_info.enabledExtensionCount = 0;
-
-     //XrInstanceProperties instance_properties;
-     //instance_properties.type = XR_TYPE_INSTANCE_PROPERTIES;
-
-     //xrGetInstanceProperties(
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
      if (XR_FAILED(result)){
@@ -49,17 +42,23 @@ int main (int argc, char **argv) {
      } else {
 	  fprintf(stderr, "Instance created successfully.\n");
      }
+     
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
      //create_openxr_system();
+     
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
+
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
      //initialise_openxr_session();
+
      
      //while (running) {
 	  //Process events. 
 	  
      //}
+
+     // Clean up
      destroy_openxr_instance(&xr_instance);
 }
