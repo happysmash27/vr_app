@@ -18,10 +18,15 @@ int init_openxr_instance(XrInstance *instance_ptr){
      //Needs to be set to 0 to avoid being random values
      create_info.enabledApiLayerCount = 0;
      create_info.enabledExtensionCount = 0;
-     //Keep getting uninitialised value errors. Maybe setting strings will help?
+     //Set first character to 0 to avoid uninitialised value errors
      create_info.applicationInfo.engineName[0] = '\0';
-     //Testing
-     fprintf(stderr, "Engine name: %s\n", create_info.applicationInfo.engineName);
+     //Make sure these are null, as the uninitialised variables seem to be having trouble in Monado
+     create_info.enabledApiLayerNames = NULL;
+     create_info.enabledExtensionNames = NULL;
+
+     //Also change next to null, and everything else I can think of, as it still happens
+     create_info.next = NULL;
+     create_info.applicationInfo.engineVersion = 0;
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
      if (XR_FAILED(result)){
@@ -38,7 +43,7 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
 }
 
 int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
-     fprintf(stderr, "In creating system info function...");
+     fprintf(stderr, "In creating system info function...\n");
      XrSystemGetInfo get_info;
      get_info.type = XR_TYPE_SYSTEM_GET_INFO;
      get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
