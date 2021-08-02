@@ -15,8 +15,12 @@ int init_openxr_instance(XrInstance *instance_ptr){
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
 
+     //Needs to be set to 0 to avoid being random values
      create_info.enabledApiLayerCount = 0;
      create_info.enabledExtensionCount = 0;
+     //Keep getting uninitialised value errors. Maybe setting strings will help?
+     //Test first
+     fprintf(stderr, "Engine name: %s\n", create_info.applicationInfo.engineName);
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
      if (XR_FAILED(result)){
@@ -33,6 +37,7 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
 }
 
 int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
+     fprintf(stderr, "In creating system info function...");
      XrSystemGetInfo get_info;
      get_info.type = XR_TYPE_SYSTEM_GET_INFO;
      get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -57,10 +62,11 @@ int main (int argc, char **argv) {
      }
      
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
-     XrSystemId xr_system_id;
-     if(create_openxr_system(&xr_instance, &xr_system_id)){
-	  exit(EXIT_FAILURE);
-     }
+     fprintf(stderr, "Creating system info...\n");
+     //XrSystemId xr_system_id;
+     //if(create_openxr_system(&xr_instance, &xr_system_id)){
+	  //exit(EXIT_FAILURE);
+     //}
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
