@@ -1,24 +1,49 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <openxr.h>
+#include <string.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_reflection.h>
+#define PROGRAM_VERSION 0;
 
 static volatile int running = 1;
+
+int create_openxr_instance(XrInstance *instance){
+     XrInstanceCreateInfo create_info = {XR_TYPE_INSTANCE_CREATE_INFO};
+     strncpy(create_info.applicationInfo.applicationName, "OpenXR Test Pattern", XR_MAX_APPLICATION_NAME_SIZE);
+     create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
+     create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
+     if (XR_FAILED(xrCreateInstance(&create_info, instance))){
+	  fprintf(stderr, "Could not initialise instance!");
+	  return 1;
+     }
+}
+
+int destroy_openxr_instance(XrInstance *instance){
+     if(XR_FAILED(xrDestroyInstance(*instance))){
+	  fprintf(stderr, "Could not destroy instance.");
+	  return 1;
+     }
+}
 
 int main (int argc, char **argv) {
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
      //"A typical OpenXR program begins with a call to create an instance which establishes a connection to a runtime. "
-     create_openxr_instance();
+     XrInstance *xr_instance;
+     if(create_openxr_instance(xr_instance)){
+	  exit(EXIT_FAILURE);
+     }
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
-     create_openxr_system();
+     //create_openxr_system();
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
-     create_openxr_buffers();
+     //create_openxr_buffers();
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
-     initialise_openxr_session();
+     //initialise_openxr_session();
      
-     while (running) {
+     //while (running) {
 	  //Process events. 
 	  
-     }
+     //}
+     destroy_openxr_instance(xr_instance);
 }
