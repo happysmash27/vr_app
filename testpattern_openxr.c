@@ -64,10 +64,10 @@ int main (int argc, char **argv) {
      
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
      fprintf(stderr, "Creating system info...\n");
-     //XrSystemId xr_system_id;
-     //if(create_openxr_system(&xr_instance, &xr_system_id)){
-	  //exit(EXIT_FAILURE);
-     //}
+     XrSystemId xr_system_id;
+     if(create_openxr_system(&xr_instance, &xr_system_id)){
+	  exit(EXIT_FAILURE);
+     }
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
