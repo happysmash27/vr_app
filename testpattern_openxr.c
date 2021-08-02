@@ -8,12 +8,15 @@
 static volatile int running = 1;
 
 int create_openxr_instance(XrInstance *instance){
-     XrInstanceCreateInfo create_info = {XR_TYPE_INSTANCE_CREATE_INFO};
+     XrInstanceCreateInfo create_info;
+     create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
+     fprintf(stderr, "Create flags: %ld\n", create_info.createFlags);
      strncpy(create_info.applicationInfo.applicationName, "OpenXR Test Pattern", XR_MAX_APPLICATION_NAME_SIZE);
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
-     if (XR_FAILED(xrCreateInstance(&create_info, instance))){
-	  fprintf(stderr, "Could not initialise instance!\n");
+     XrResult result = xrCreateInstance(&create_info, instance);
+     if (XR_FAILED(result)){
+	  fprintf(stderr, "Could not initialise instance due to error %d\n", result);
 	  return 1;
      }
 }
