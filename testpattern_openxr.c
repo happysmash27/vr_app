@@ -36,6 +36,7 @@ int init_openxr_instance(XrInstance *instance_ptr){
 }
 
 int destroy_openxr_instance(XrInstance *instance_ptr){
+     fprintf(stderr, "Destroying OpenXR instance");
      if(XR_FAILED(xrDestroyInstance(*instance_ptr))){
 	  fprintf(stderr, "Could not destroy instance.\n");
 	  return 1;
@@ -54,6 +55,15 @@ int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
      //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
      //So, probably not using this. 
      //fprintf(stderr, "System ID: %lu\n", &system_id);
+}
+
+int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
+     XrSessionCreateInfo create_info;
+     create_info.type = XR_TYPE_SESSION_CREATE_INFO;
+     create_info.next = NULL;
+     create_info.createFlags = 0;
+     //Maybe create_openxr_system should be merged here?
+     create_info.systemId = system_id;
 }
 
 int main (int argc, char **argv) {
@@ -79,7 +89,10 @@ int main (int argc, char **argv) {
 
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
-     //initialise_openxr_session();
+     XrSession xr_session;
+     if(initialise_openxr_session(&xr_instance, xr_system_id, &xr_session)){
+	  exit(EXIT_FAILURE);
+     }
 
      
      //while (running) {
