@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define XR_USE_GRAPHICS_API_VULKAN
 #include <openxr/openxr.h>
 #include <openxr/openxr_reflection.h>
+#include <openxr/openxr_platform.h>
 #define PROGRAM_VERSION 0;
 
 static volatile int running = 1;
@@ -15,14 +17,18 @@ int init_openxr_instance(XrInstance *instance_ptr){
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
 
+     //Enable Vulkan
+     const char* graphics_api_extension_name = "XR_KHR_vulkan_enable";
+     //An array of 1! So, just a pointer. Right? 
+     create_info.enabledExtensionNames = &graphics_api_extension_name;
+     create_info.enabledExtensionCount = 1;
+
      //Needs to be set to 0 to avoid being random values
      create_info.enabledApiLayerCount = 0;
-     create_info.enabledExtensionCount = 0;
      //Set first character to 0 to avoid uninitialised value errors
      create_info.applicationInfo.engineName[0] = '\0';
-     //Make sure these are null, as the uninitialised variables seem to be having trouble in Monado
+     //Make sure anything unused is null, as the uninitialised variables seem to be having trouble in Monado
      create_info.enabledApiLayerNames = NULL;
-     create_info.enabledExtensionNames = NULL;
 
      //Also change next to null, and everything else I can think of, as it still happens
      create_info.next = NULL;
@@ -89,10 +95,10 @@ int main (int argc, char **argv) {
 
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
-     XrSession xr_session;
-     if(initialise_openxr_session(&xr_instance, xr_system_id, &xr_session)){
-	  exit(EXIT_FAILURE);
-     }
+     //XrSession xr_session;
+     //if(initialise_openxr_session(&xr_instance, xr_system_id, &xr_session)){
+	  //exit(EXIT_FAILURE);
+     //}
 
      
      //while (running) {
