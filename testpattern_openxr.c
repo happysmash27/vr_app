@@ -7,6 +7,14 @@
 #include <vulkan/vulkan.h>
 #include <openxr/openxr_platform.h>
 #define PROGRAM_VERSION 0;
+#define PROGRAM_NAME "OpenXR Test Pattern"
+#define ENGINE_NAME "\0"
+#define ENGINE_VERSION 0
+
+static char *global_program_name;
+//static int global_program_version;
+//static char *global_engine_name;
+//static int global_engine_version;
 
 static volatile int running = 1;
 
@@ -14,7 +22,7 @@ int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
      create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
      create_info.createFlags = 0;
-     strncpy(create_info.applicationInfo.applicationName, "OpenXR Test Pattern", XR_MAX_APPLICATION_NAME_SIZE);
+     strncpy(create_info.applicationInfo.applicationName, global_program_name, XR_MAX_APPLICATION_NAME_SIZE);
      create_info.applicationInfo.applicationVersion = PROGRAM_VERSION;
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
 
@@ -28,29 +36,67 @@ int init_openxr_instance(XrInstance *instance_ptr){
      create_info.enabledApiLayerCount = 0;
      //Set first character to 0 to avoid uninitialised value errors
      create_info.applicationInfo.engineName[0] = '\0';
+     //Alternatively we can do this in the future:
+     //strncpy(create_info.applicationInfo.engineName, global_engine_name, XR_MAX_ENGINE_NAME_SIZE);
      //Make sure anything unused is null, as the uninitialised variables seem to be having trouble in Monado
      create_info.enabledApiLayerNames = NULL;
 
      //Also change next to null, and everything else I can think of, as it still happens
      create_info.next = NULL;
-     create_info.applicationInfo.engineVersion = 0;
+     create_info.applicationInfo.engineVersion = ENGINE_VERSION;
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
      if (XR_FAILED(result)){
-	  fprintf(stderr, "Could not initialise instance due to error %d\n", result);
+	  fprintf(stderr, "Could not initialise OpenXR instance due to error %d\n", result);
 	  return 1;
      }
+     return 0;
 }
 
 int destroy_openxr_instance(XrInstance *instance_ptr){
-     fprintf(stderr, "Destroying OpenXR instance...\n");
+     fprintf(stderr, "Destroying OpenXR instance... \n");
      if(XR_FAILED(xrDestroyInstance(*instance_ptr))){
 	  fprintf(stderr, "Could not destroy instance.\n");
 	  return 1;
      }
+     return 0;
 }
 
-int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
+int init_vulkan_instance(VkInstance *instance_ptr){
+     VkApplicationInfo application_info;
+     application_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+     application_info.pNext = NULL;
+     application_info.pApplicationName = global_program_name;
+     application_info.applicationVersion = PROGRAM_VERSION;
+     application_info.pEngineName = NULL;
+     application_info.engineVersion = ENGINE_VERSION;
+     application_info.apiVersion = VK_API_VERSION_1_2;
+     
+     VkInstanceCreateInfo create_info;
+     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+     create_info.pNext = NULL;
+     create_info.flags = 0;
+     create_info.pApplicationInfo = &application_info;
+     create_info.enabledLayerCount = 1;
+     const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
+     create_info.ppEnabledLayerNames = &validation_layer_name;
+     create_info.enabledExtensionCount = 0;
+     create_info.ppEnabledExtensionNames = NULL;
+
+     VkResult result = vkCreateInstance(&create_info, NULL, instance_ptr);
+     if (result<0){
+	  fprintf(stderr, "Coult not initialise Vulkan instance due to error %d\n", result);
+	  return 1;
+     }
+     return 0;
+}
+
+int destroy_vulkan_instance(VkInstance *instance_ptr){
+     fprintf(stderr, "Destroying Vulkan instance... \n");
+     vkDestroyInstance(*instance_ptr, NULL);
+}
+
+int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
      fprintf(stderr, "In creating system info function...\n");
      XrSystemGetInfo get_info;
      get_info.type = XR_TYPE_SYSTEM_GET_INFO;
@@ -62,6 +108,8 @@ int create_openxr_system(XrInstance *instance_ptr, XrSystemId *system_id){
      //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
      //So, probably not using this. 
      //fprintf(stderr, "System ID: %lu\n", &system_id);
+
+     return 0;
 }
 
 int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
@@ -73,13 +121,23 @@ int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, Xr
      create_info.systemId = system_id;
 }
 
-void *prepare_openxr (void *openxr_prepare_struct);
+struct openxr_prepare {
+     XrInstance *xr_instance;
+     XrSystemId xr_system_id;
+};
+void *prepare_openxr_init (void *openxr_prepare_struct);
 
-void *prepare_vulkan (void *vulkan_prepare_struct);
+void *prepare_vulkan_init (void *vulkan_prepare_struct);
 
 void *prepare_fusion1 (void *prepare_fusion1_struct);
 
 int main (int argc, char **argv) {
+     //Set global program name
+     global_program_name = PROGRAM_NAME;
+     //global_program_version = PROGRAM_VERSION;
+     //global_engine_name = ENGINE_NAME;
+     //global_engine_version = ENGINE_VERSION;
+     
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
      //"A typical OpenXR program begins with a call to create an instance which establishes a connection to a runtime. "
@@ -87,19 +145,25 @@ int main (int argc, char **argv) {
      if(init_openxr_instance(&xr_instance)){
 	  exit(EXIT_FAILURE);
      } else {
-	  fprintf(stderr, "Instance created successfully.\n");
+	  fprintf(stderr, "OpenXR instance created successfully. \n");
      }
      
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
-     fprintf(stderr, "Creating system info...\n");
+     fprintf(stderr, "Creating system info... \n");
      XrSystemId xr_system_id;
-     if(create_openxr_system(&xr_instance, &xr_system_id)){
+     if(get_openxr_system_id(&xr_instance, &xr_system_id)){
 	  exit(EXIT_FAILURE);
      }
 
      // Initialise Vulkan
      // Almost certainly will run at the same time as the first stages of initialising OpenXr
      // But for now, let's map it out so we know what we can initialise at the same time
+     VkInstance vk_instance;
+     fprintf(stderr, "Initialising Vulkan instance... \n");
+     init_vulkan_instance(&vk_instance);
+     fprintf(stderr, "Vulkan instance created successfully. \n");
+     
+     
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
@@ -119,4 +183,5 @@ int main (int argc, char **argv) {
 
      // Clean up
      destroy_openxr_instance(&xr_instance);
+     destroy_vulkan_instance(&vk_instance);
 }
