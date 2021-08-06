@@ -73,6 +73,12 @@ int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, Xr
      create_info.systemId = system_id;
 }
 
+void *prepare_openxr (void *openxr_prepare_struct);
+
+void *prepare_vulkan (void *vulkan_prepare_struct);
+
+void *prepare_fusion1 (void *prepare_fusion1_struct);
+
 int main (int argc, char **argv) {
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
@@ -90,6 +96,10 @@ int main (int argc, char **argv) {
      if(create_openxr_system(&xr_instance, &xr_system_id)){
 	  exit(EXIT_FAILURE);
      }
+
+     // Initialise Vulkan
+     // Almost certainly will run at the same time as the first stages of initialising OpenXr
+     // But for now, let's map it out so we know what we can initialise at the same time
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
