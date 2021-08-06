@@ -4,6 +4,7 @@
 #define XR_USE_GRAPHICS_API_VULKAN
 #include <openxr/openxr.h>
 #include <openxr/openxr_reflection.h>
+#include <vulkan/vulkan.h>
 #include <openxr/openxr_platform.h>
 #define PROGRAM_VERSION 0;
 
