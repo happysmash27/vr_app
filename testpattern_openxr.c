@@ -66,6 +66,21 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
      return 0;
 }
 
+int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
+     XrSystemGetInfo get_info;
+     get_info.type = XR_TYPE_SYSTEM_GET_INFO;
+     get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+     if(XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id))){
+	  fprintf(stderr, "Could not get system");
+	  return 1;
+     }
+     //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
+     //So, probably not using this. 
+     //fprintf(stderr, "System ID: %lu\n", &system_id);
+
+     return 0;
+}
+
 int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, VkInstance *vk_instance_ptr){
 
      // Return variables
@@ -74,12 +89,14 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 
      
      //Function pointers
+     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      PFN_xrGetVulkanGraphicsRequirements2KHR xrGetVulkanGraphicsRequirements2KHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsRequirements2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsRequirements2KHR);
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsRequirements2KHR\n");
 	  return 1;
      }
+     #endif
 
      PFN_xrCreateVulkanInstanceKHR xrCreateVulkanInstanceKHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanInstanceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanInstanceKHR);
@@ -223,21 +240,6 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 int destroy_vulkan_instance(VkInstance *instance_ptr){
      fprintf(stderr, "Destroying Vulkan instance... \n");
      vkDestroyInstance(*instance_ptr, NULL);
-}
-
-int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
-     XrSystemGetInfo get_info;
-     get_info.type = XR_TYPE_SYSTEM_GET_INFO;
-     get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-     if(XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id))){
-	  fprintf(stderr, "Could not get system");
-	  return 1;
-     }
-     //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
-     //So, probably not using this. 
-     //fprintf(stderr, "System ID: %lu\n", &system_id);
-
-     return 0;
 }
 
 int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
