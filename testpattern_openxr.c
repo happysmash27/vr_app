@@ -242,7 +242,7 @@ int destroy_vulkan_instance(VkInstance *instance_ptr){
      vkDestroyInstance(*instance_ptr, NULL);
 }
 
-int create_vulkan_phys_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
+int get_vulkan_phys_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
 			      VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr){
      XrVulkanGraphicsDeviceGetInfoKHR get_info = {
 	  .type = XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR,
