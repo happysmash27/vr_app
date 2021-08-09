@@ -242,6 +242,34 @@ int destroy_vulkan_instance(VkInstance *instance_ptr){
      vkDestroyInstance(*instance_ptr, NULL);
 }
 
+int create_vulkan_phys_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
+			      VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr){
+     XrVulkanGraphicsDeviceGetInfoKHR get_info = {
+	  .type = XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR,
+	  .next = NULL,
+	  .systemId = *xr_system_id,
+	  .vulkanInstance = *vk_instance_ptr
+     };
+
+     XrResult xr_result = xrGetVulkanGraphicsDevice2KHR(*instance_ptr, &get_info, vk_phys_device_ptr);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+}
+
+int create_vulkan_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
+			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr, VkDevice *vk_device_ptr){
+     XrVulkanDeviceCreateInfoKHR xr_vk_device_create_info = {
+	  .type = XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR,
+	  .next = NULL,
+	  .systemId = *xr_system_id,
+	  .createFlags = 0,
+	  .pfnGetInstanceProcAddr = &vkGetInstanceProcAddr,
+	  .vulkanPhysicalDevice = *vk_phys_device
+     }
+}
+
 int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
      XrSessionCreateInfo create_info;
      create_info.type = XR_TYPE_SESSION_CREATE_INFO;
