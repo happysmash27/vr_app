@@ -22,6 +22,20 @@ static char *global_program_name;
 
 static volatile int running = 1;
 
+
+struct vk_layers {
+     uint32_t enabledLayerCount;
+     const char* const* ppEnabledLayerNames;
+};
+struct vk_layers *get_vk_layers(){
+     const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
+     struct vk_layers vk_layers = {
+	  .enabledLayerCount = 1,
+	  .ppEnabledLayerNames = &validation_layer_name
+     };
+     return &vk_layers;
+}
+
 int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
      create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
@@ -81,7 +95,8 @@ int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
      return 0;
 }
 
-int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, VkInstance *vk_instance_ptr){
+int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
+				struct vk_layers *vk_layers_ptr, VkInstance *vk_instance_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -209,9 +224,8 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      vk_create_info.pNext = NULL;
      vk_create_info.flags = 0;
      vk_create_info.pApplicationInfo = &application_info;
-     vk_create_info.enabledLayerCount = 1;
-     const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
-     vk_create_info.ppEnabledLayerNames = &validation_layer_name;
+     vk_create_info.enabledLayerCount = vk_layers_ptr->enabledLayerCount;
+     vk_create_info.ppEnabledLayerNames = vk_layers_ptr->ppEnabledLayerNames;
      vk_create_info.enabledExtensionCount = 0;
      vk_create_info.ppEnabledExtensionNames = NULL;
 
@@ -243,7 +257,15 @@ int destroy_vulkan_instance(VkInstance *instance_ptr){
 }
 
 int get_vulkan_phys_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
-			      VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr){
+			   VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr){
+     // Function pointers
+     PFN_xrGetVulkanGraphicsDevice2KHR xrGetVulkanGraphicsDevice2KHR = NULL;
+     xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsDevice2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsDevice2KHR);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsDevice2KHR\n");
+	  return 1;
+     }
+     
      XrVulkanGraphicsDeviceGetInfoKHR get_info = {
 	  .type = XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR,
 	  .next = NULL,
@@ -253,21 +275,61 @@ int get_vulkan_phys_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
 
      XrResult xr_result = xrGetVulkanGraphicsDevice2KHR(*instance_ptr, &get_info, vk_phys_device_ptr);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
+	  fprintf(stderr, "Coult not retrieve Vulkan physical device to use due to OpenXR error %d\n", xr_result);
 	  return 1;
      }
+     return 0
 }
 
 int create_vulkan_device(XrInstance *instance_ptr, XrSystemId *xr_system_id,
-			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr, VkDevice *vk_device_ptr){
+			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
+			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr){
+     // Function pointers
+     PFN_xrCreateVulkanDeviceKHR xrCreateVulkanDeviceKHR = NULL;
+     xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanDeviceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanDeviceKHR);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanDeviceKHR\n");
+	  return 1;
+     }
+     
+     VkDeviceCreateInfo vk_device_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+	  .pNext = NULL,
+	  .VkDeviceCreateFlags = 0,
+	  .queueCreateInfoCount = 0,
+	  .pQueueCreateInfos = NULL,
+	  .enabledLayerCount = vk_layers_ptr->enabledLayerCount,
+	  .ppEnabledLayerNames = vk_layers_ptr->ppEnabledLayerNames,
+	  .enabledExtensionCount = 0,
+	  .ppEnabledExtensionNames = NULL,
+	  .pEnabledFeatures = NULL
+     };
      XrVulkanDeviceCreateInfoKHR xr_vk_device_create_info = {
 	  .type = XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR,
 	  .next = NULL,
 	  .systemId = *xr_system_id,
 	  .createFlags = 0,
 	  .pfnGetInstanceProcAddr = &vkGetInstanceProcAddr,
-	  .vulkanPhysicalDevice = *vk_phys_device
+	  .vulkanPhysicalDevice = *vk_phys_device,
+	  .vulkanCreateInfo = &vk_device_create_info,
+	  .vulkanAllocator = NULL
+     };
+
+     VkResult vk_result;
+     XrResult xr_result = xrCreateVulkanDeviceKHR(*instance_ptr, &xr_vk_device_create_info, vk_device_ptr, vk_result);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not create Vulkan device due to OpenXR error %d\n", xr_result);
+	  return 1;
      }
+     if (vk_result<0){
+	  fprintf(stderr, "Coult not initialise Vulkan instance due to Vulkan error %d\n", vk_result);
+	  return 1;
+     }
+     return 0;
+}
+
+int destroy_vulkan_device(VkDevice *vk_device_ptr){
+     vkDestroyDevice(*vk_device_ptr, NULL);
 }
 
 int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
@@ -339,12 +401,16 @@ int main (int argc, char **argv) {
 	  }
      }
 
+     // We use our device layers twice
+     // In case we encounter an older Vulkan version that has seperate instance and device layers
+     struct vk_device_layers *vk_device_layers_ptr = get_vk_device_layers();
+
      // Initialise Vulkan
      // Almost certainly will run at the same time as the first stages of initialising OpenXr
      // But for now, let's map it out so we know what we can initialise at the same time
      VkInstance vk_instance;
      fprintf(stderr, "Initialising Vulkan instance... \n");
-     if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, &vk_instance)){
+     if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, vk_device_layers_ptr, &vk_instance)){
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
