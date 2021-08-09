@@ -85,7 +85,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      application_info.engineVersion = ENGINE_VERSION;
 
      // Get the version requirements of our runtime
-     struct XrGraphicsRequirementsVulkanKHR xr_vk_requirements;
+     XrGraphicsRequirementsVulkanKHR xr_vk_requirements;
      xr_vk_requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR;
      xr_vk_requirements.next = NULL;
      xr_result = xrGetVulkanGraphicsRequirements2KHR(*xr_instance_ptr, *xr_system_id, &xr_vk_requirements);
@@ -154,18 +154,28 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 		  VK_VERSION_PATCH(application_info.apiVersion));
      }
      
-     VkInstanceCreateInfo create_info;
-     create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-     create_info.pNext = NULL;
-     create_info.flags = 0;
-     create_info.pApplicationInfo = &application_info;
-     create_info.enabledLayerCount = 1;
+     VkInstanceCreateInfo vk_create_info;
+     vk_create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+     vk_create_info.pNext = NULL;
+     vk_create_info.flags = 0;
+     vk_create_info.pApplicationInfo = &application_info;
+     vk_create_info.enabledLayerCount = 1;
      const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
-     create_info.ppEnabledLayerNames = &validation_layer_name;
-     create_info.enabledExtensionCount = 0;
-     create_info.ppEnabledExtensionNames = NULL;
+     vk_create_info.ppEnabledLayerNames = &validation_layer_name;
+     vk_create_info.enabledExtensionCount = 0;
+     vk_create_info.ppEnabledExtensionNames = NULL;
 
-     xr_result = xrCreateVulkanInstanceKHR(*xr_instance_ptr, &create_info, vk_instance_ptr, vk_result);
+     const XrVulkanInstanceCreateInfoKHR xr_vk_create_info = {
+	  .type = XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR,
+	  .next = NULL,
+	  .systemId = *xr_system_id,
+	  .createFlags = 0,
+	  .pfnGetInstanceProcAddr = &vkGetInstanceProcAddr,
+	  .vulkanCreateInfo = &vk_create_info,
+	  .vulkanAllocator = NULL
+     };
+
+     xr_result = xrCreateVulkanInstanceKHR(*xr_instance_ptr, &xr_vk_create_info, vk_instance_ptr, &vk_result);
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
 	  return 1;
