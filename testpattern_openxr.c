@@ -3,7 +3,7 @@
 #include <string.h>
 #include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
-#define XR_EXTENSION_PROTOTYPES
+//#define XR_EXTENSION_PROTOTYPES
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_reflection.h>
@@ -64,9 +64,27 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
 }
 
 int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, VkInstance *vk_instance_ptr){
+
      // Return variables
      XrResult xr_result;
      VkResult vk_result;
+
+     
+     //Function pointers
+     PFN_xrGetVulkanGraphicsRequirements2KHR xrGetVulkanGraphicsRequirements2KHR = NULL;
+     xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsRequirements2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsRequirements2KHR);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsRequirements2KHR\n");
+	  return 1;
+     }
+
+     PFN_xrCreateVulkanInstanceKHR xrCreateVulkanInstanceKHR = NULL;
+     xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanInstanceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanInstanceKHR);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanInstanceKHR\n");
+	  return 1;
+     }
+     
      
      // The requirements we can deal with
      // We haven't programmed the version number workaround needed for Vulkan 1.0 yet
@@ -89,7 +107,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      xr_vk_requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR;
      xr_vk_requirements.next = NULL;
      xr_result = xrGetVulkanGraphicsRequirements2KHR(*xr_instance_ptr, *xr_system_id, &xr_vk_requirements);
-     if(XR_FAILED(xr_result)){
+     if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Could not get Vulkan graphics requirements due to error %d\n", xr_result);
 	  return 1;
      }
