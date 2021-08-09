@@ -263,7 +263,8 @@ int main (int argc, char **argv) {
      // Timing
      // How fast does each function take?
      struct timespec start_time;
-     if (clock_gettime(CLOCK_MONOTONIC, &start_time)){
+     int start_time_get_failed = clock_gettime(CLOCK_MONOTONIC, &start_time);
+     if (start_time_get_failed){
 	  perror("clock_gettime failed");
      }
      struct timespec new_time;
@@ -283,9 +284,8 @@ int main (int argc, char **argv) {
 	  exit(EXIT_FAILURE);
      } else {
 	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       fprintf(stderr, "OpenXR instance created successfully. \n");
 	       perror("clock_gettime failed");
-	  } else {
+	  } else if (!start_time_get_failed) {
 	       time_ellapsed_ms =
 		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
@@ -301,7 +301,7 @@ int main (int argc, char **argv) {
      } else {
 	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
 	       perror("clock_gettime failed");
-	  } else {
+	  } else if (!start_time_get_failed) {
 	       time_ellapsed_ms =
 		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
@@ -320,8 +320,7 @@ int main (int argc, char **argv) {
      } else {
 	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
 	       perror("clock_gettime failed");
-	       fprintf(stderr, "Vulkan instance created successfully. \n");
-	  } else {
+	  } else if (!start_time_get_failed) {
 	       time_ellapsed_ms =
 		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
