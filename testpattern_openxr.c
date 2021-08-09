@@ -314,6 +314,6 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
-     destroy_openxr_instance(&xr_instance);
      destroy_vulkan_instance(&vk_instance);
+     destroy_openxr_instance(&xr_instance);
 }
