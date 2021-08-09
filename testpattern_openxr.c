@@ -1,11 +1,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define XR_USE_GRAPHICS_API_VULKAN
-#include <openxr/openxr.h>
-#include <openxr/openxr_reflection.h>
 #include <vulkan/vulkan.h>
+#define XR_USE_GRAPHICS_API_VULKAN
+#define XR_EXTENSION_PROTOTYPES
+#include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include <openxr/openxr_reflection.h>
 #define PROGRAM_VERSION 0;
 #define PROGRAM_NAME "OpenXR Test Pattern"
 #define ENGINE_NAME "\0"
@@ -27,7 +28,7 @@ int init_openxr_instance(XrInstance *instance_ptr){
      create_info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
 
      //Enable Vulkan
-     const char* graphics_api_extension_name = "XR_KHR_vulkan_enable";
+     const char* graphics_api_extension_name = "XR_KHR_vulkan_enable2";
      //An array of 1! So, just a pointer. Right? 
      create_info.enabledExtensionNames = &graphics_api_extension_name;
      create_info.enabledExtensionCount = 1;
@@ -62,7 +63,19 @@ int destroy_openxr_instance(XrInstance *instance_ptr){
      return 0;
 }
 
-int init_vulkan_instance(VkInstance *instance_ptr){
+int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, VkInstance *vk_instance_ptr){
+     // Return variables
+     XrResult xr_result;
+     VkResult vk_result;
+     
+     // The requirements we can deal with
+     // We haven't programmed the version number workaround needed for Vulkan 1.0 yet
+     uint32_t min_vk_version = VK_API_VERSION_1_1;
+     uint32_t max_target_vk_version = VK_API_VERSION_1_2;
+     
+     // Start writing our application info structure
+     // This is needed for our create_info structure
+     // We create it before determining the Vulkan versions our runtime support because we set the Vulkan version, which is part of this struct, in our version checking below
      VkApplicationInfo application_info;
      application_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
      application_info.pNext = NULL;
@@ -70,7 +83,76 @@ int init_vulkan_instance(VkInstance *instance_ptr){
      application_info.applicationVersion = PROGRAM_VERSION;
      application_info.pEngineName = NULL;
      application_info.engineVersion = ENGINE_VERSION;
-     application_info.apiVersion = VK_API_VERSION_1_2;
+
+     // Get the version requirements of our runtime
+     struct XrGraphicsRequirementsVulkanKHR xr_vk_requirements;
+     xr_vk_requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR;
+     xr_vk_requirements.next = NULL;
+     xr_result = xrGetVulkanGraphicsRequirements2KHR(*xr_instance_ptr, *xr_system_id, &xr_vk_requirements);
+     if(XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could not get Vulkan graphics requirements due to error %d\n", xr_result);
+	  return 1;
+     }
+
+     // Some logging
+     fprintf(stderr, "Min Vulkan Version we support: %u.%u.%u\n",
+	     VK_VERSION_MAJOR(min_vk_version),
+	     VK_VERSION_MINOR(min_vk_version),
+	     VK_VERSION_PATCH(min_vk_version));
+     fprintf(stderr, "Max Vulkan Version we support: %u.%u.%u\n",
+	     VK_VERSION_MAJOR(max_target_vk_version),
+	     VK_VERSION_MINOR(max_target_vk_version),
+	     VK_VERSION_PATCH(max_target_vk_version));
+     fprintf(stderr, "Min Vulkan Version runtime supports: %u.%u.%u\n",
+	     VK_VERSION_MAJOR(xr_vk_requirements.minApiVersionSupported),
+	     VK_VERSION_MINOR(xr_vk_requirements.minApiVersionSupported),
+	     VK_VERSION_PATCH(xr_vk_requirements.minApiVersionSupported));
+     fprintf(stderr, "Max Vulkan Version runtime supports: %u.%u.%u\n",
+	     VK_VERSION_MAJOR(xr_vk_requirements.maxApiVersionSupported),
+	     VK_VERSION_MINOR(xr_vk_requirements.maxApiVersionSupported),
+	     VK_VERSION_PATCH(xr_vk_requirements.maxApiVersionSupported));
+	     
+
+     // Are the requirements too new for us to keep up with or too old for our minimum requirements?
+     // We will avoid varients for now as well, so we will include those in our version comparison too.
+     // This part of the code is a bit of a mess so we are logging a lot in case we mis-calculate which versions we should use.
+     if (xr_vk_requirements.maxApiVersionSupported < min_vk_version){
+	  fprintf(stderr, "Error: Max Vulkan version supported by runtime %u.%u.%u is smaller than the minimum Vulkan version %u.%u.%u that we support. Shutting down. \n",
+		  VK_VERSION_MAJOR(xr_vk_requirements.maxApiVersionSupported),
+		  VK_VERSION_MINOR(xr_vk_requirements.maxApiVersionSupported),
+		  VK_VERSION_PATCH(xr_vk_requirements.maxApiVersionSupported),
+		  VK_VERSION_MAJOR(min_vk_version),
+		  VK_VERSION_MINOR(min_vk_version),
+		  VK_VERSION_PATCH(min_vk_version));
+	  return 1;
+	  // Too low max runtime version in OpenXR dealt with
+     }
+     application_info.apiVersion = max_target_vk_version;
+     if (xr_vk_requirements.minApiVersionSupported > max_target_vk_version){
+	  fprintf(stderr, "Warning: Minimum Vulkan version required, %u.%u.%u, is larger than the maximum Vulkan version this program was written for, %u.%u.%u! Using newer version. \n",
+		  VK_VERSION_MAJOR(xr_vk_requirements.minApiVersionSupported),
+		  VK_VERSION_MINOR(xr_vk_requirements.minApiVersionSupported),
+		  VK_VERSION_PATCH(xr_vk_requirements.minApiVersionSupported),
+		  VK_VERSION_MAJOR(max_target_vk_version),
+		  VK_VERSION_MINOR(max_target_vk_version),
+		  VK_VERSION_PATCH(max_target_vk_version));
+	  application_info.apiVersion = xr_vk_requirements.minApiVersionSupported;
+	  // Too high min runtime version in OpenXR dealt with
+     } else if (xr_vk_requirements.maxApiVersionSupported < max_target_vk_version){
+	  // What if the max version is under our max version, but min is over our min (checked in first if)?
+	  application_info.apiVersion = xr_vk_requirements.maxApiVersionSupported;
+	  fprintf(stderr, "Using Vulkan version %u.%u.%u\n",
+		  VK_VERSION_MAJOR(application_info.apiVersion),
+		  VK_VERSION_MINOR(application_info.apiVersion),
+		  VK_VERSION_PATCH(application_info.apiVersion));
+     } else {
+	  // Maximum version is over than or equal to our max version. Let's use the highest version we have tested.
+	  application_info.apiVersion = max_target_vk_version;
+	  fprintf(stderr, "Using maximum API version we support, %u.%u.%u\n",
+		  VK_VERSION_MAJOR(application_info.apiVersion),
+		  VK_VERSION_MINOR(application_info.apiVersion),
+		  VK_VERSION_PATCH(application_info.apiVersion));
+     }
      
      VkInstanceCreateInfo create_info;
      create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -83,9 +165,13 @@ int init_vulkan_instance(VkInstance *instance_ptr){
      create_info.enabledExtensionCount = 0;
      create_info.ppEnabledExtensionNames = NULL;
 
-     VkResult result = vkCreateInstance(&create_info, NULL, instance_ptr);
-     if (result<0){
-	  fprintf(stderr, "Coult not initialise Vulkan instance due to error %d\n", result);
+     xr_result = xrCreateVulkanInstanceKHR(*xr_instance_ptr, &create_info, vk_instance_ptr, vk_result);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     if (vk_result<0){
+	  fprintf(stderr, "Coult not initialise Vulkan instance due to Vulkan error %d\n", vk_result);
 	  return 1;
      }
      return 0;
@@ -160,8 +246,12 @@ int main (int argc, char **argv) {
      // But for now, let's map it out so we know what we can initialise at the same time
      VkInstance vk_instance;
      fprintf(stderr, "Initialising Vulkan instance... \n");
-     init_vulkan_instance(&vk_instance);
-     fprintf(stderr, "Vulkan instance created successfully. \n");
+     if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, &vk_instance)){
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  fprintf(stderr, "Vulkan instance created successfully. \n");
+     }
      
      
      
