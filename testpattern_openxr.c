@@ -12,6 +12,8 @@
 #define ENGINE_NAME "\0"
 #define ENGINE_VERSION 0
 
+#define BROKEN_OPENXR_VERSION_COMPAT
+
 static char *global_program_name;
 //static int global_program_version;
 //static char *global_engine_name;
@@ -85,11 +87,12 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 	  return 1;
      }
      
-     
+     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // The requirements we can deal with
      // We haven't programmed the version number workaround needed for Vulkan 1.0 yet
      uint32_t min_vk_version = VK_API_VERSION_1_1;
      uint32_t max_target_vk_version = VK_API_VERSION_1_2;
+     #endif
      
      // Start writing our application info structure
      // This is needed for our create_info structure
@@ -102,6 +105,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      application_info.pEngineName = NULL;
      application_info.engineVersion = ENGINE_VERSION;
 
+     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // Get the version requirements of our runtime
      XrGraphicsRequirementsVulkanKHR xr_vk_requirements;
      xr_vk_requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR;
@@ -110,8 +114,8 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Could not get Vulkan graphics requirements due to error %d\n", xr_result);
 	  return 1;
-     }
-
+     }     
+     
      // Some logging
      fprintf(stderr, "Min Vulkan Version we support: %u.%u.%u\n",
 	     VK_VERSION_MAJOR(min_vk_version),
@@ -130,7 +134,6 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 	     VK_VERSION_MINOR(xr_vk_requirements.maxApiVersionSupported),
 	     VK_VERSION_PATCH(xr_vk_requirements.maxApiVersionSupported));
 	     
-
      // Are the requirements too new for us to keep up with or too old for our minimum requirements?
      // We will avoid varients for now as well, so we will include those in our version comparison too.
      // This part of the code is a bit of a mess so we are logging a lot in case we mis-calculate which versions we should use.
@@ -171,6 +174,17 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 		  VK_VERSION_MINOR(application_info.apiVersion),
 		  VK_VERSION_PATCH(application_info.apiVersion));
      }
+     #endif
+
+     // Uh... Monado's "max version" is 0.0.1023, and min version 0.0.0
+     // Also our check doesn't work properly. It seems the larger and smaller comparison, is reversed.
+     // But, why check anyways, when our program will always fail with Monado's non-working version numbers?
+     // Ignore checking
+     // Just set it to a static value
+     #ifdef BROKEN_OPENXR_VERSION_COMPAT
+     application_info.apiVersion = VK_API_VERSION_1_2;
+     #endif
+     
      
      VkInstanceCreateInfo vk_create_info;
      vk_create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
