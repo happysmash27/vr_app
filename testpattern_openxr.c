@@ -403,14 +403,12 @@ int main (int argc, char **argv) {
 
      // We use our device layers twice
      // In case we encounter an older Vulkan version that has seperate instance and device layers
-     struct vk_device_layers *vk_device_layers_ptr = get_vk_device_layers();
+     struct vk_layers *vk_layers_ptr = get_vk_layers();
 
      // Initialise Vulkan
-     // Almost certainly will run at the same time as the first stages of initialising OpenXr
-     // But for now, let's map it out so we know what we can initialise at the same time
      VkInstance vk_instance;
      fprintf(stderr, "Initialising Vulkan instance... \n");
-     if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, vk_device_layers_ptr, &vk_instance)){
+     if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, vk_layers_ptr, &vk_instance)){
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
@@ -423,7 +421,41 @@ int main (int argc, char **argv) {
 	       fprintf(stderr, "Vulkan instance created successfully at %lums. \n", time_ellapsed_ms);
 	  }
      }
-     
+
+     //Initialise Vulkan devices
+     VkPhysicalDevice vk_phys_device;
+     if (get_vulkan_phys_device(&xr_instance, &xr_system_id, &vk_instance,  &vk_phys_device)){
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
+	       perror("clock_gettime failed");
+	  } else if (!start_time_get_failed) {
+	       time_ellapsed_ms =
+		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
+		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
+	       fprintf(stderr, "Vulkan physical device selected at %lums. \n", time_ellapsed_ms);
+	  }
+     }
+
+     VkDevice vk_device;
+     if (create_vulkan_device(&xr_instance, &xr_system_id,
+			      &vk_instance,  &vk_phys_device,
+			      vk_device_layers_ptr, &vk_device)){
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
+	       perror("clock_gettime failed");
+	  } else if (!start_time_get_failed) {
+	       time_ellapsed_ms =
+		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
+		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
+	       fprintf(stderr, "Vulkan device created at %lums. \n", time_ellapsed_ms);
+	  }
+     }
      
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
@@ -443,6 +475,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
+     destroy_vulkan_device(&vk_device)
      destroy_vulkan_instance(&vk_instance);
      destroy_openxr_instance(&xr_instance);
 }
