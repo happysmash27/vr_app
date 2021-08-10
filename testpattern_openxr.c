@@ -391,6 +391,10 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      vk_queue_index_list_ptr->graphics_queue_index = 0;
      vk_queue_index_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
      vk_queue_index_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
+     for (int i=0; i<vk_queue_index_list_ptr->count; i++){
+	  vk_queue_index_list_ptr->queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
+	  vk_queue_index_list_ptr->queueIndex[i] = i;
+     }
      fprintf(stderr, "Queue family index in struct: %d\n", vk_queue_index_list_ptr->queueFamilyIndex[0]);
 
      // Return 0
