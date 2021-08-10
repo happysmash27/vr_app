@@ -345,6 +345,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      for (int i=0; i<queue_family_property_count; i++){
 	  if(queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT){
 	       vk_queue_create_info.queueFamilyIndex = i;
+	       fprintf(stderr, "Queue family index: %d", i);
 	       break;
 	  }
      }
@@ -409,6 +410,9 @@ int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 
      // Return variables
      XrResult xr_result;
+
+     //Debug
+     fprintf(stderr, "Queue family index: %d", vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index]);
      
      struct XrGraphicsBindingVulkanKHR vk_graphics_binding = {
 	  .type = XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR,
