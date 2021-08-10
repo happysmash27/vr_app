@@ -380,10 +380,6 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      return 0;
 }
 
-int create_vulkan_device_create_info(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
-				     VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
-				     struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr);
-
 int destroy_vulkan_device(VkDevice *vk_device_ptr){
      fprintf(stderr, "Destroying Vulkan device... \n");
      vkDestroyDevice(*vk_device_ptr, NULL);
@@ -402,11 +398,6 @@ struct openxr_prepare {
      XrInstance *xr_instance;
      XrSystemId xr_system_id;
 };
-void *prepare_openxr_init (void *openxr_prepare_struct);
-
-void *prepare_vulkan_init (void *vulkan_prepare_struct);
-
-void *prepare_fusion1 (void *prepare_fusion1_struct);
 
 int main (int argc, char **argv) {
      // Timing
