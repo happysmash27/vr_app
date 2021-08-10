@@ -298,7 +298,8 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
-			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr){
+			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr,
+			 VkQueue *vk_graphics_queue_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -368,6 +369,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  .vulkanAllocator = NULL
      };
 
+     // Return device
      xr_result = xrCreateVulkanDeviceKHR(*xr_instance_ptr, &xr_vk_device_create_info, vk_device_ptr, &vk_result);
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Coult not create Vulkan device due to OpenXR error %d\n", xr_result);
@@ -377,6 +379,11 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  fprintf(stderr, "Coult not initialise Vulkan instance due to Vulkan error %d\n", vk_result);
 	  return 1;
      }
+
+     // Return queues
+     vkGetDeviceQueue(*vk_device_ptr, vk_queue_create_info.queueFamilyIndex, 0, vk_graphics_queue_ptr);
+
+     // Return 0
      return 0;
 }
 
@@ -491,9 +498,10 @@ int main (int argc, char **argv) {
      }
 
      VkDevice vk_device;
+     VkQueue vk_graphics_queue;
      if (create_vulkan_device(&xr_instance, &xr_system_id,
 			      &vk_instance,  &vk_phys_device,
-			      &vk_layers, &vk_device)){
+			      &vk_layers, &vk_device, &vk_graphics_queue)){
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
