@@ -304,7 +304,7 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
 			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr,
-			 struct vk_queue_index_list *vk_queue_list_ptr){
+			 struct vk_queue_index_list *vk_queue_index_list_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -345,7 +345,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      for (int i=0; i<queue_family_property_count; i++){
 	  if(queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT){
 	       vk_queue_create_info.queueFamilyIndex = i;
-	       fprintf(stderr, "Queue family index: %d", i);
+	       fprintf(stderr, "Queue family index: %d\n", i);
 	       break;
 	  }
      }
@@ -387,10 +387,11 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      }
 
      // Return queue indexes
-     vk_queue_list_ptr->count = vk_queue_create_info.queueCount;
-     vk_queue_list_ptr->graphics_queue_index = 0;
-     vk_queue_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
-     vk_queue_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
+     vk_queue_index_list_ptr->count = vk_queue_create_info.queueCount;
+     vk_queue_index_list_ptr->graphics_queue_index = 0;
+     vk_queue_index_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
+     vk_queue_index_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
+     fprintf(stderr, "Queue family index in struct: %d\n", vk_queue_index_list_ptr->queueFamilyIndex[0]);
 
      // Return 0
      return 0;
@@ -412,7 +413,7 @@ int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      XrResult xr_result;
 
      //Debug
-     fprintf(stderr, "Queue family index: %d", vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index]);
+     fprintf(stderr, "Queue family index: %d\n", vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index]);
      
      struct XrGraphicsBindingVulkanKHR vk_graphics_binding = {
 	  .type = XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR,
