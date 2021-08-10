@@ -36,12 +36,15 @@ void time_message(const char *message){
 	  struct timespec my_time;
 	  if (clock_gettime(CLOCK_MONOTONIC, &my_time)){
 	       perror("clock_gettime failed");
+	       fprintf(stderr, "%s. \n", message);
 	  } else {
 	       uint64_t time_ellapsed_ms =
 		    ((uint64_t)((my_time.tv_sec*1000)+(my_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
 	       fprintf(stderr, "%s at %lums. \n", message, time_ellapsed_ms);
 	  }
+     } else {
+	  fprintf(stderr, "%s. \n", message);
      }
 }
 
