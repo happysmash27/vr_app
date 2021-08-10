@@ -437,14 +437,7 @@ int main (int argc, char **argv) {
      if(init_openxr_instance(&xr_instance)){
 	  exit(EXIT_FAILURE);
      } else {
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       perror("clock_gettime failed");
-	  } else if (!start_time_get_failed) {
-	       time_ellapsed_ms =
-		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
-		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "OpenXR instance created successfully at %lums. \n", time_ellapsed_ms);
-	  }
+	  time_message("OpenXR instance created successfully");
      }
      
      //"Then a call is made to create a system which selects for use a physical display and a subset of input, tracking, and graphics devices. "
@@ -453,14 +446,7 @@ int main (int argc, char **argv) {
      if(get_openxr_system_id(&xr_instance, &xr_system_id)){
 	  exit(EXIT_FAILURE);
      } else {
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       perror("clock_gettime failed");
-	  } else if (!start_time_get_failed) {
-	       time_ellapsed_ms =
-		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
-		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "Created system info at %lums. \n", time_ellapsed_ms);
-	  }
+	  time_message("Created system info");
      }
 
      // Initialise Vulkan
@@ -470,14 +456,7 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       perror("clock_gettime failed");
-	  } else if (!start_time_get_failed) {
-	       time_ellapsed_ms =
-		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
-		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "Vulkan instance created successfully at %lums. \n", time_ellapsed_ms);
-	  }
+	  time_message("Vulkan instance created successfully");
      }
 
      //Initialise Vulkan devices
@@ -487,14 +466,7 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       perror("clock_gettime failed");
-	  } else if (!start_time_get_failed) {
-	       time_ellapsed_ms =
-		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
-		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "Vulkan physical device selected at %lums. \n", time_ellapsed_ms);
-	  }
+	  time_message("Vulkan physical device selected");
      }
 
      VkDevice vk_device;
@@ -506,14 +478,7 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
-	       perror("clock_gettime failed");
-	  } else if (!start_time_get_failed) {
-	       time_ellapsed_ms =
-		    ((uint64_t)((new_time.tv_sec*1000)+(new_time.tv_nsec/1e6)))-
-		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "Vulkan device created at %lums. \n", time_ellapsed_ms);
-	  }
+	  time_message("Vulkan device created");
      }
      
      
