@@ -31,6 +31,12 @@ struct vk_layers {
      const char* const* ppEnabledLayerNames;
 };
 
+struct vk_queue_index_list {
+     int count;
+     uint32_t *queueFamilyIndex;
+     uint32_t *queueIndex;
+};
+
 void time_message(const char *message){
      if (!start_time_get_failed){
 	  struct timespec my_time;
@@ -301,7 +307,7 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
 			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr,
-			 VkQueue *vk_graphics_queue_ptr){
+			 struct vk_queue_index_list *vk_queue_list_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -382,15 +388,19 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  return 1;
      }
 
-     // Return queues
-     vkGetDeviceQueue(*vk_device_ptr, vk_queue_create_info.queueFamilyIndex, 0, vk_graphics_queue_ptr);
+     // Return queue indexes
+     vk_queue_list_ptr->count = vk_queue_create_info.queueCount;
+     vk_queue_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
+     vk_queue_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
 
      // Return 0
      return 0;
 }
 
-int destroy_vulkan_device(VkDevice *vk_device_ptr){
+int destroy_vulkan_device(VkDevice *vk_device_ptr, struct vk_queue_index_list *vk_queue_index_list_ptr){
      fprintf(stderr, "Destroying Vulkan device... \n");
+     free(vk_queue_index_list_ptr->queueFamilyIndex);
+     free(vk_queue_index_list_ptr->queueIndex);
      vkDestroyDevice(*vk_device_ptr, NULL);
 }
 
@@ -472,10 +482,10 @@ int main (int argc, char **argv) {
      }
 
      VkDevice vk_device;
-     VkQueue vk_graphics_queue;
+     struct vk_queue_index_list vk_queue_index_list;
      if (create_vulkan_device(&xr_instance, &xr_system_id,
 			      &vk_instance,  &vk_phys_device,
-			      &vk_layers, &vk_device, &vk_graphics_queue)){
+			      &vk_layers, &vk_device, &vk_queue_index_list)){
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
@@ -501,7 +511,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
-     destroy_vulkan_device(&vk_device);
+     destroy_vulkan_device(&vk_device, &vk_queue_index_list);
      destroy_vulkan_instance(&vk_instance);
      destroy_openxr_instance(&xr_instance);
 }
