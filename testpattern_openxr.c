@@ -385,6 +385,7 @@ int create_vulkan_device_create_info(XrInstance *xr_instance_ptr, XrSystemId *xr
 				     struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr);
 
 int destroy_vulkan_device(VkDevice *vk_device_ptr){
+     fprintf(stderr, "Destroying Vulkan device... \n");
      vkDestroyDevice(*vk_device_ptr, NULL);
 }
 
