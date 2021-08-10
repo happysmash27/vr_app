@@ -128,6 +128,8 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanInstanceKHR\n");
 	  return 1;
      }
+
+     time_message("Loaded function pointer for xrCreateVulkanInstanceKHR");
      
      #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // The requirements we can deal with
@@ -248,6 +250,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 	  .vulkanAllocator = NULL
      };
 
+     time_message("Creating Vulkan instance");
      xr_result = xrCreateVulkanInstanceKHR(*xr_instance_ptr, &xr_vk_create_info, vk_instance_ptr, &vk_result);
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
