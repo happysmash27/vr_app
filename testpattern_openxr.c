@@ -34,7 +34,7 @@ struct vk_layers {
 void time_message(const char *message){
      if (!start_time_get_failed){
 	  struct timespec my_time;
-	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
+	  if (clock_gettime(CLOCK_MONOTONIC, &my_time)){
 	       perror("clock_gettime failed");
 	  } else {
 	       uint64_t time_ellapsed_ms =
