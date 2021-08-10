@@ -293,23 +293,9 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
      return 0;
 }
 
-int make_vk_queue_create_info(VkPhysicalDevice *vk_phys_device_ptr,
-			      VkDeviceQueueCreateInfo *vk_queue_create_info_ptr){
-     VkDeviceQueueCreateInfo vk_queue_create_info = {
-	  .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-	  .pNext = NULL,
-	  .flags = 0
-     };
-     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, NULL);
-     time_message("Physical queue count retrieved");
-     const float queue_properties[vk_queue_create_info.queueCount];
-     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, );
-}
-
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
-			 struct vk_layers *vk_layers_ptr, VkDeviceQueueCreateInfo *vk_queue_create_info_ptr,
-			 VkDevice *vk_device_ptr){
+			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -321,6 +307,23 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanDeviceKHR\n");
 	  return 1;
+     }
+
+     VkDeviceQueueCreateInfo vk_queue_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+     };
+     //Get queue families
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, NULL);
+     time_message("Physical queue count retrieved");
+     const float queue_properties[vk_queue_create_info.queueCount];
+     vk_queue_create_info.pQueueProperties = queue_properties;
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, queue_properties);
+     time_message("Physical queues retrieved");
+     //Find which we should use
+     for (int i=0; i<vk_queue_create_info.queueCount; i++){
+	  
      }
      
      struct VkDeviceCreateInfo vk_device_create_info = {
