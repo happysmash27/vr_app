@@ -309,22 +309,38 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  return 1;
      }
 
+
+     
+     // Create vk_queue_create_info
+     // Initial struct
      VkDeviceQueueCreateInfo vk_queue_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0
+	  .queCount = 1;
      };
-     //Get queue families
-     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, NULL);
-     time_message("Physical queue count retrieved");
+     // Create queCount queues and set their priority to 7/8
      const float queue_properties[vk_queue_create_info.queueCount];
      vk_queue_create_info.pQueueProperties = queue_properties;
-     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, queue_properties);
-     time_message("Physical queues retrieved");
-     //Find which we should use
      for (int i=0; i<vk_queue_create_info.queueCount; i++){
-	  
+	  queue_properties[i] = 7/8;
      }
+     //Get queue families available
+     uint32_t queue_family_property_count;
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, &queue_family_property_count, NULL);
+     time_message("Physical queue property count retrieved");
+     VkQueueFamilyProperties queue_family_properties[queue_family_property_count];
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, queue_family_properties);
+     time_message("Physical queue properties retrieved");
+     //Find which queue family we should use and set it
+     for (int i=0; i<queue_family_property_count; i++){
+	  if(queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT){
+	       vk_queue_create_info.queueFamilyIndex = i;
+	       break;
+	  }
+     }
+
+     
      
      struct VkDeviceCreateInfo vk_device_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
