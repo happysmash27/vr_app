@@ -33,6 +33,7 @@ struct vk_layers {
 
 struct vk_queue_index_list {
      int count;
+     int graphics_queue_index;
      uint32_t *queueFamilyIndex;
      uint32_t *queueIndex;
 };
@@ -390,6 +391,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 
      // Return queue indexes
      vk_queue_list_ptr->count = vk_queue_create_info.queueCount;
+     vk_queue_list_ptr->graphics_queue_index = 0;
      vk_queue_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
      vk_queue_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_list_ptr->count);
 
@@ -404,13 +406,37 @@ int destroy_vulkan_device(VkDevice *vk_device_ptr, struct vk_queue_index_list *v
      vkDestroyDevice(*vk_device_ptr, NULL);
 }
 
-int initialise_openxr_session(XrInstance *instance_ptr, XrSystemId system_id, XrSession *xr_session){
-     XrSessionCreateInfo create_info;
-     create_info.type = XR_TYPE_SESSION_CREATE_INFO;
-     create_info.next = NULL;
-     create_info.createFlags = 0;
-     //Maybe create_openxr_system should be merged here?
-     create_info.systemId = system_id;
+int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id_ptr,
+				 VkInstance *vk_instance_ptr, VkPhysicalDevice *vk_phys_device_ptr,
+				 VkDevice *vk_device_ptr, struct vk_queue_index_list *vk_queue_index_list_ptr,
+				 XrSession *xr_session_ptr){
+
+     // Return variables
+     XrResult xr_result;
+     
+     struct XrGraphicsBindingVulkanKHR vk_graphics_binding = {
+	  .type = XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR,
+	  .next = NULL,
+	  .instance = *vk_instance_ptr,
+	  .physicalDevice = *vk_phys_device_ptr,
+	  .device = *vk_device_ptr,
+	  .queueFamilyIndex = vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index],
+	  .queueIndex = vk_queue_index_list_ptr->queueIndex[vk_queue_index_list_ptr->graphics_queue_index]
+     };
+     
+     XrSessionCreateInfo xr_session_create_info = {
+	  .type = XR_TYPE_SESSION_CREATE_INFO,
+	  .next = &vk_graphics_binding,
+	  .createFlags = 0,
+	  .systemId = *xr_system_id_ptr
+     };
+
+     xr_result = xrCreateSession(*xr_instance_ptr, &xr_session_create_info, xr_session_ptr);
+}
+
+int destroy_openxr_session(XrSession *xr_session_ptr){
+     fprintf(stderr, "Destroying OpenXR session... \n");
+     xrDestroySession(*xr_session_ptr);
 }
 
 struct openxr_prepare {
@@ -497,12 +523,20 @@ int main (int argc, char **argv) {
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
 
-     
+
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
-     //XrSession xr_session;
-     //if(initialise_openxr_session(&xr_instance, xr_system_id, &xr_session)){
-	  //exit(EXIT_FAILURE);
-     //}
+     XrSession xr_session;
+     if(initialise_openxr_vk_session(&xr_instance, &xr_system_id,
+				  &vk_instance, &vk_phys_device,
+				  &vk_device, &vk_queue_index_list,
+				  &xr_session)){
+	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("OpenXR session created");
+     }
 
      
      //while (running) {
@@ -511,6 +545,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
+     destroy_openxr_session(&xr_session);
      destroy_vulkan_device(&vk_device, &vk_queue_index_list);
      destroy_vulkan_instance(&vk_instance);
      destroy_openxr_instance(&xr_instance);
