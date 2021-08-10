@@ -122,14 +122,12 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 
      
      //Function pointers
-     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      PFN_xrGetVulkanGraphicsRequirements2KHR xrGetVulkanGraphicsRequirements2KHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsRequirements2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsRequirements2KHR);
      if (XR_FAILED(xr_result)){
 	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsRequirements2KHR\n");
 	  return 1;
      }
-     #endif
 
      PFN_xrCreateVulkanInstanceKHR xrCreateVulkanInstanceKHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanInstanceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanInstanceKHR);
@@ -140,12 +138,10 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 
      time_message("Loaded function pointer for xrCreateVulkanInstanceKHR");
      
-     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // The requirements we can deal with
      // We haven't programmed the version number workaround needed for Vulkan 1.0 yet
      uint32_t min_vk_version = VK_API_VERSION_1_1;
      uint32_t max_target_vk_version = VK_API_VERSION_1_2;
-     #endif
      
      // Start writing our application info structure
      // This is needed for our create_info structure
@@ -158,7 +154,6 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      application_info.pEngineName = NULL;
      application_info.engineVersion = ENGINE_VERSION;
 
-     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // Get the version requirements of our runtime
      XrGraphicsRequirementsVulkanKHR xr_vk_requirements;
      xr_vk_requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR;
@@ -186,7 +181,8 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 	     VK_VERSION_MAJOR(xr_vk_requirements.maxApiVersionSupported),
 	     VK_VERSION_MINOR(xr_vk_requirements.maxApiVersionSupported),
 	     VK_VERSION_PATCH(xr_vk_requirements.maxApiVersionSupported));
-	     
+
+     #ifndef BROKEN_OPENXR_VERSION_COMPAT
      // Are the requirements too new for us to keep up with or too old for our minimum requirements?
      // We will avoid varients for now as well, so we will include those in our version comparison too.
      // This part of the code is a bit of a mess so we are logging a lot in case we mis-calculate which versions we should use.
