@@ -22,11 +22,28 @@ static char *global_program_name;
 
 static volatile int running = 1;
 
+//Global timing so we can get our run time in other functions and threads
+struct timespec start_time;
+int start_time_get_failed;
 
 struct vk_layers {
      uint32_t enabledLayerCount;
      const char* const* ppEnabledLayerNames;
 };
+
+void time_message(const char *message){
+     if (!start_time_get_failed){
+	  struct timespec my_time;
+	  if (clock_gettime(CLOCK_MONOTONIC, &new_time)){
+	       perror("clock_gettime failed");
+	  } else {
+	       uint64_t time_ellapsed_ms =
+		    ((uint64_t)((my_time.tv_sec*1000)+(my_time.tv_nsec/1e6)))-
+		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
+	       fprintf(stderr, "%s at %lums. \n", message, time_ellapsed_ms);
+	  }
+     }
+}
 
 int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
@@ -276,9 +293,23 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
      return 0;
 }
 
+int make_vk_queue_create_info(VkPhysicalDevice *vk_phys_device_ptr,
+			      VkDeviceQueueCreateInfo *vk_queue_create_info_ptr){
+     VkDeviceQueueCreateInfo vk_queue_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+     };
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, NULL);
+     time_message("Physical queue count retrieved");
+     const float queue_properties[vk_queue_create_info.queueCount];
+     vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, vk_queue_create_info.queueCount, );
+}
+
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
-			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr){
+			 struct vk_layers *vk_layers_ptr, VkDeviceQueueCreateInfo *vk_queue_create_info_ptr,
+			 VkDevice *vk_device_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -311,7 +342,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  .createFlags = 0,
 	  .pfnGetInstanceProcAddr = &vkGetInstanceProcAddr,
 	  .vulkanPhysicalDevice = *vk_phys_device_ptr,
-	  .vulkanCreateInfo = &vk_device_create_info,
+	  .vulkanCreateInfo = vk_queue_create_info_ptr,
 	  .vulkanAllocator = NULL
      };
 
@@ -326,6 +357,10 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      }
      return 0;
 }
+
+int create_vulkan_device_create_info(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
+				     VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
+				     struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr);
 
 int destroy_vulkan_device(VkDevice *vk_device_ptr){
      vkDestroyDevice(*vk_device_ptr, NULL);
@@ -353,8 +388,7 @@ void *prepare_fusion1 (void *prepare_fusion1_struct);
 int main (int argc, char **argv) {
      // Timing
      // How fast does each function take?
-     struct timespec start_time;
-     int start_time_get_failed = clock_gettime(CLOCK_MONOTONIC, &start_time);
+     start_time_get_failed = clock_gettime(CLOCK_MONOTONIC, &start_time);
      if (start_time_get_failed){
 	  perror("clock_gettime failed");
      }
