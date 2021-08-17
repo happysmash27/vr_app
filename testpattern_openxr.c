@@ -493,6 +493,20 @@ int end_openxr_session(XrSession *xr_session_ptr){
      return 0;
 }
 
+int close_openxr_session(XrSession *xr_session_ptr){
+     // Return variables
+     XrResult xr_result;
+
+     xr_result = xrRequestExitSession(*xr_session_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult request end of OpenXR session due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     return end_openxr_session(xr_session_ptr);
+}
+
 struct openxr_prepare {
      XrInstance *xr_instance;
      XrSystemId xr_system_id;
@@ -599,7 +613,7 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
-	  time_message("OpenXR session created");
+	  time_message("OpenXR session initiated");
      }
 
      
@@ -609,7 +623,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
-     end_openxr_session(&xr_session);
+     close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
      destroy_vulkan_device(&vk_device, &vk_queue_index_list);
      destroy_vulkan_instance(&vk_instance);
