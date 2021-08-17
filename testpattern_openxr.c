@@ -445,11 +445,25 @@ int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 }
 
 int destroy_openxr_session(XrSession *xr_session_ptr){
+
+     // Return variables
+     XrResult xr_result;
+     
      fprintf(stderr, "Destroying OpenXR session... \n");
-     xrDestroySession(*xr_session_ptr);
+     xr_result = xrDestroySession(*xr_session_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not destroy OpenXR session due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     return 0;
 }
 
 int begin_openxr_session(XrSession *xr_session_ptr){
+
+     // Return variables
+     XrResult xr_result;
+     
      struct XrSessionBeginInfo xr_session_begin_info = {
 	  .type = XR_TYPE_SESSION_BEGIN_INFO,
 	  .next = NULL,
@@ -466,6 +480,10 @@ int begin_openxr_session(XrSession *xr_session_ptr){
 }
 
 int end_openxr_session(XrSession *xr_session_ptr){
+
+     // Return variables
+     XrResult xr_result;
+     
      xr_result = xrEndSession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
