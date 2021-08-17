@@ -20,7 +20,7 @@ static char *global_program_name;
 //static char *global_engine_name;
 //static int global_engine_version;
 
-static volatile int running = 1;
+int init_stage = 0;
 
 //Global timing so we can get our run time in other functions and threads
 struct timespec start_time;
@@ -395,7 +395,6 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  vk_queue_index_list_ptr->queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
 	  vk_queue_index_list_ptr->queueIndex[i] = i;
      }
-     fprintf(stderr, "Queue family index in struct: %d\n", vk_queue_index_list_ptr->queueFamilyIndex[0]);
 
      // Return 0
      return 0;
@@ -437,11 +436,43 @@ int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      };
 
      xr_result = xrCreateSession(*xr_instance_ptr, &xr_session_create_info, xr_session_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not initialise OpenXR session due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     return 0;
 }
 
 int destroy_openxr_session(XrSession *xr_session_ptr){
      fprintf(stderr, "Destroying OpenXR session... \n");
      xrDestroySession(*xr_session_ptr);
+}
+
+int begin_openxr_session(XrSession *xr_session_ptr){
+     struct XrSessionBeginInfo xr_session_begin_info = {
+	  .type = XR_TYPE_SESSION_BEGIN_INFO,
+	  .next = NULL,
+	  .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO
+     };
+
+     xr_result = xrBeginSession(*xr_session_ptr, &xr_session_begin_info);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not begin OpenXR session due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     return 0;
+}
+
+int end_openxr_session(XrSession *xr_session_ptr){
+     xr_result = xrEndSession(*xr_session_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult not end OpenXR session due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     return 0;
 }
 
 struct openxr_prepare {
@@ -543,6 +574,16 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR session created");
      }
 
+     if(begin_openxr_session(&xr_session)){
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("OpenXR session created");
+     }
+
      
      //while (running) {
 	  //Process events. 
@@ -550,6 +591,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
+     end_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
      destroy_vulkan_device(&vk_device, &vk_queue_index_list);
      destroy_vulkan_instance(&vk_instance);
