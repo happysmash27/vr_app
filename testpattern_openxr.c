@@ -546,17 +546,26 @@ int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
      return 0;
 }
 
-int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, uint32_t num_displays){
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr){
      
      // Return variables
      XrResult xr_result;
 
+     //TODO: Link with rest of code
+     view_configuration_type = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+     //TODO: Generate this with xrEnumerateViewConfigurationViews()
+     //uint32_t view_configuration_num_displays = 2;
+     //Or we could just use the one from xrLocateViews?
+
+     //Find when our frame should be rendered
      struct XrFrameWaitInfo xr_frame_wait_info = {
 	  .type = XR_TYPE_FRAME_WAIT_INFO,
 	  .next = NULL
      };
 
-     struct XrFrameState xr_frame_state;
+     struct XrFrameState xr_frame_state = {
+	  .type = XR_TYPE_FRAME_STATE
+     }
 
      xr_result = xrWaitFrame(*xr_session_ptr, &xr_frame_wait_info, &xr_frame_state);
 
@@ -577,6 +586,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, uint32_t num_displays
 	  return 1;
      }
 
+     //Get reference space to pass to projection layer struct
      XrSpace reference_space_view;
      struct XrReferenceSpaceCreateInfo reference_space_create_info_view = {
 	  .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
@@ -603,6 +613,24 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, uint32_t num_displays
 	  return 1;
      }
 
+     // Get view number, and views for FOV (and later, to know where to render things from)
+     XrViewLocateInfo xr_view_locate_info = {
+	  .type = XR_TYPE_VIEW_LOCATE_INFO,
+	  .next = NULL,
+	  //TODO: Link with other code
+	  .viewConfigurationType = view_configuration_type,
+	  .displayTime = xr_frame_state.predictedDisplayTime,
+	  .space = reference_space_view
+     };
+     XrViewState xr_view_state;
+     uint32_t xr_view_count;
+     xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
+			       0, &xr_view_count, NULL);
+     XrView xr_views[xr_view_count];
+     xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
+			       xr_view_count, &xr_located_view_count, xr_views);
+     
+
      XrCompositionLayerBaseHeader *layers[num_displays];
      struct XrCompositionLayerProjection projection_layers[num_displays];
      for (int i=0; i<num_displays; i++){
@@ -610,8 +638,14 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, uint32_t num_displays
 	  projection_layers[i].next = NULL;
 	  projection_layers[i].layerFlags = 0;
 	  projection_layers[i].space = reference_space_view;
-	  projection_layers[i].viewCount = num_displays;
-	  projection_layers[i].views = NULL; //I think, HERE, is where our image is
+	  projection_layers[i].viewCount = view_configuration_num_displays;
+	  projection_layers[i].views = {
+	       .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW,
+	       .next = NULL,
+	       .pose = xr_views.pose,
+	       .fov = xr_views.fov,
+	       .subImage = NULL
+	  }
 
 	  layers[i] = &projection_layers[i];
      }
