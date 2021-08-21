@@ -494,6 +494,7 @@ int end_openxr_session(XrSession *xr_session_ptr){
 }
 
 int close_openxr_session(XrSession *xr_session_ptr){
+     
      // Return variables
      XrResult xr_result;
 
@@ -505,6 +506,127 @@ int close_openxr_session(XrSession *xr_session_ptr){
      }
 
      return end_openxr_session(xr_session_ptr);
+}
+
+int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr){
+     
+     // Return variables
+     XrResult xr_result;
+
+     struct XrSwapchainCreateInfo xr_swapchain_create_info = {
+	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+	  .next = NULL,
+	  // We are only rendering a static test pattern for now, hence the name of the program
+	  // This will be changed when this project is used as a basis for future improvement
+	  .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
+     };
+
+     xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult initialise OpenXR swapchain due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     return 0;
+}
+
+int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
+     
+     // Return variables
+     XrResult xr_result;
+
+     xr_result = xrDestroySwapchain(*xr_swapchain_ptr);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult close OpenXR swapchain due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     return 0;
+}
+
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, uint32_t num_displays){
+     
+     // Return variables
+     XrResult xr_result;
+
+     struct XrFrameWaitInfo xr_frame_wait_info = {
+	  .type = XR_TYPE_FRAME_WAIT_INFO,
+	  .next = NULL
+     };
+
+     struct XrFrameState xr_frame_state;
+
+     xr_result = xrWaitFrame(*xr_session_ptr, &xr_frame_wait_info, &xr_frame_state);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could get OpenXR frame state due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     XrFrameBeginInfo xr_frame_begin_info = {
+	  .type = XR_TYPE_FRAME_BEGIN_INFO,
+	  .next = NULL
+     };
+
+     xr_result = xrBeginFrame(*xr_session_ptr, xr_frame_begin_info);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could not begin OpenXR frame due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     XrSpace reference_space_view;
+     struct XrReferenceSpaceCreateInfo reference_space_create_info_view = {
+	  .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+	  .next = NULL,
+	  .referenceSpaceType = REFERENCE_SPACE_TYPE_VIEW,
+	  .poseInReferenceSpace = {
+	       .orientation = {
+		    .x = 0;
+		    .y = 0,
+		    .z = 0,
+		    .w = 1
+	       },
+	       .position = {
+		    .x = 0,
+		    .y = 0,
+		    .z = 0
+	       }
+	  }
+     };
+     xr_result = xrCreateReferenceSpace(*xr_session_ptr, reference_space_create_info_view, reference_space_view);
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could not get reference space due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     XrCompositionLayerBaseHeader *layers[num_displays];
+     struct XrCompositionLayerProjection projection_layers[num_displays];
+     for (int i=0; i<num_displays; i++){
+	  projection_layers[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+	  projection_layers[i].next = NULL;
+	  projection_layers[i].layerFlags = 0;
+	  projection_layers[i].space = reference_space_view;
+	  projection_layers[i].viewCount = num_displays;
+	  projection_layers[i].views = NULL; //I think, HERE, is where our image is
+
+	  layers[i] = &projection_layers[i];
+     }
+	  
+
+     XrFrameEndInfo xr_frame_end_info = {
+	  .type = XR_TYPE_FRAME_END_INFO,
+	  .next = NULL,
+	  .displayTime = xr_frame_state.predictedDisplayTime,//XR frame state tells us when to render it
+	  .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
+	  .layerCount = num_displays,
+	  .layers = &layers //Don't know how to get these yet
+     };
+
+     xr_result = xrEndFrame(*xr_session_ptr, xr_frame_end_info);
 }
 
 struct openxr_prepare {
@@ -590,6 +712,7 @@ int main (int argc, char **argv) {
      
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
+     // Except... uh... the swapchains need to be created AFTER the session is made, since they require a session to create them. I think this introduction must be out of order
 
 
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
