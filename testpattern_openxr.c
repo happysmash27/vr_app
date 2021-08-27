@@ -459,7 +459,7 @@ int destroy_openxr_session(XrSession *xr_session_ptr){
      return 0;
 }
 
-int begin_openxr_session(XrSession *xr_session_ptr){
+int begin_openxr_session(XrSession *xr_session_ptr, XrViewConfigurationType xr_vct){
 
      // Return variables
      XrResult xr_result;
@@ -467,7 +467,7 @@ int begin_openxr_session(XrSession *xr_session_ptr){
      struct XrSessionBeginInfo xr_session_begin_info = {
 	  .type = XR_TYPE_SESSION_BEGIN_INFO,
 	  .next = NULL,
-	  .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO
+	  .primaryViewConfigurationType = xr_vct
      };
 
      xr_result = xrBeginSession(*xr_session_ptr, &xr_session_begin_info);
@@ -508,6 +508,73 @@ int close_openxr_session(XrSession *xr_session_ptr){
      return end_openxr_session(xr_session_ptr);
 }
 
+int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
+				       XrViewConfigurationType *output_vct){
+     
+     // Return variables
+     XrResult xr_result;
+     
+     //Get number of view configuration
+     uint32_t view_configuration_count;
+     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, 0, &view_configuration_count, NULL);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Coult get view configuration count due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+     fprintf(stdout, "%u view configurations available", view_configuration_count);
+
+     //Get view configurations
+     XrViewConfigurationType view_configuration_types[view_configuration_count];
+
+     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, view_coinfiguration_count, &view_configuration_count, view_configuration_types);
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could not enumerate view configurations due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+
+     for (int i=0; i<view_configuration_count; i++){
+	  fprintf(stdout, "View configuration available: %u", view_configuration_types[i]);
+     }
+
+     fprintf(stderr, "Using view configuration type %u", view_configuration_types[0]);
+     *output_vct = view_configuration_types[0];
+     return 0;
+}
+
+struct xr_vcv_set{
+     uint32_t view_count;
+     //VCV = View Configuration View. Too long to write so shortening it. 
+     XrViewConfigurationView *vcv;
+}
+
+int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
+				       XrViewConfigurationType xr_vct,
+				       struct xr_vcv_set *xr_vcv_set_ptr){
+     
+     // Return variables
+     XrResult xr_result;
+
+     //Would do this if we were getting the number
+     //But this should already be defined from previous functions
+     uint32_t real_view_count;
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, real_view_count, NULL);
+
+     if (real_view_count != xr_vcv_set_ptr->view_count){
+	  fprintf(stderr, "Error: Number of views xr_vcv_set %d does not match actual amount of views %d!\n",
+		  xr_vcv_set_ptr->view_count, real_view_count);
+	  return 2;
+     }
+
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
+						   xr_vcv_set_ptr->view_count, &(xr_vcv_set_ptr->view_count),
+						   &(xr_vcv_set_ptr->vcv));
+
+     if (XR_FAILED(xr_result)){
+	  fprintf(stderr, "Could not get view configuration views due to OpenXR error %d\n", xr_result);
+	  return 1;
+     }
+}
+
 int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -546,13 +613,11 @@ int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
      return 0;
 }
 
-int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr){
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr, XrViewConfigurationType xr_vct){
      
      // Return variables
      XrResult xr_result;
 
-     //TODO: Link with rest of code
-     view_configuration_type = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
      //TODO: Generate this with xrEnumerateViewConfigurationViews()
      //uint32_t view_configuration_num_displays = 2;
      //Or we could just use the one from xrLocateViews?
@@ -618,7 +683,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr){
 	  .type = XR_TYPE_VIEW_LOCATE_INFO,
 	  .next = NULL,
 	  //TODO: Link with other code
-	  .viewConfigurationType = view_configuration_type,
+	  .viewConfigurationType = xr_vct,
 	  .displayTime = xr_frame_state.predictedDisplayTime,
 	  .space = reference_space_view
      };
@@ -749,6 +814,16 @@ int main (int argc, char **argv) {
      // Except... uh... the swapchains need to be created AFTER the session is made, since they require a session to create them. I think this introduction must be out of order
 
 
+     //Get view configuration type
+     XrViewConfigurationType xr_vct;
+     if (get_openxr_view_configuration_type(&xr_instance, &xr_system_id, &xr_vct)){
+	  fprintf(stderr, "Could not get OpenXR view configuration type.\n");
+	  fprintf(stderr, "Falling back to XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO (%d)", XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
+	  xr_vct = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+     } else {
+	  time_message("OpenXR view configuration type set");
+     }
+     
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
      XrSession xr_session;
      if(initialise_openxr_vk_session(&xr_instance, &xr_system_id,
@@ -763,7 +838,7 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR session created");
      }
 
-     if(begin_openxr_session(&xr_session)){
+     if(begin_openxr_session(&xr_session, xr_vct)){
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
 	  destroy_vulkan_instance(&vk_instance);
