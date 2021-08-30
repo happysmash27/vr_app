@@ -591,6 +591,21 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
      }
 }
 
+struct xr_formats {
+     uint32_t count;
+     int64_t* formats;
+};
+
+int64_t select_openxr_format(xr_formats *available_formats, int64_t preferred_format, int64_t fallback_format){
+     for (int i=0; i<available_formats->count; i++){
+	  if (available_formats->formats[i] == preferred_format){
+	       return available_formats->formats[i];
+	  }
+     }
+     
+     return fallback_format;
+}
+
 int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -599,12 +614,16 @@ int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_s
      //Get views... here, I think?
 
      // Get formats
-     // Inside this function instead of seperate to get capacity
-     uint32_t format_count;
-     xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &format_count, NULL);
+     // Inside this function instead of seperate to allocate array in right capacity without using heap
+     struct xr_formats available_formats;
+     xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &(available_formats.count), NULL);
      int64_t format_arr[format_count];
-     xrEnumberateSwapchainFormats(*xr_session_ptr, format_count, &format_count, format_arr);
-     
+     available_formats.formats = format_arr;
+     xrEnumberateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
+				  available_formats.formats);
+     // Run function to select format
+     // For testing purposes no alpha channel fr now. 
+     select_openxr_format(*available_formats, VK_FORMAT_R8G8B8A8_SRGB, R8G8B8);
 
      struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
