@@ -54,6 +54,14 @@ void time_message(const char *message){
      fprintf(stderr, "%s. \n", message);
 }
 
+void error_openxr_message(XrResult error, const char *message){
+     fprintf(stderr, "Failed to %s due to OpenXR error %d\n", message, error);
+}
+
+void error_vulkan_message(VkResult error, const char *message){
+     fprintf(stderr, "Failed to %s due to Vulkan error %d\n", message, error);
+}
+
 int init_openxr_instance(XrInstance *instance_ptr){
      XrInstanceCreateInfo create_info;
      create_info.type = XR_TYPE_INSTANCE_CREATE_INFO;
@@ -83,7 +91,7 @@ int init_openxr_instance(XrInstance *instance_ptr){
      
      XrResult result = xrCreateInstance(&create_info, instance_ptr);
      if (XR_FAILED(result)){
-	  fprintf(stderr, "Could not initialise OpenXR instance due to error %d\n", result);
+	  error_openxr_message(result, "initialise OpenXR instance");
 	  return 1;
      }
      return 0;
@@ -91,8 +99,9 @@ int init_openxr_instance(XrInstance *instance_ptr){
 
 int destroy_openxr_instance(XrInstance *instance_ptr){
      fprintf(stderr, "Destroying OpenXR instance... \n");
-     if(XR_FAILED(xrDestroyInstance(*instance_ptr))){
-	  fprintf(stderr, "Could not destroy instance.\n");
+     XrResult result = XR_FAILED(xrDestroyInstance(*instance_ptr))
+     if(result){
+	  error_openxr_message(result, "destroy instance");
 	  return 1;
      }
      return 0;
@@ -102,8 +111,9 @@ int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
      XrSystemGetInfo get_info;
      get_info.type = XR_TYPE_SYSTEM_GET_INFO;
      get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-     if(XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id))){
-	  fprintf(stderr, "Could not get system");
+     XrResult result = XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id));
+     if(result){
+	  error_openxr_message(result "get OpenXR system ID");
 	  return 1;
      }
      //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
@@ -125,14 +135,14 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      PFN_xrGetVulkanGraphicsRequirements2KHR xrGetVulkanGraphicsRequirements2KHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsRequirements2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsRequirements2KHR);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsRequirements2KHR\n");
+	  error_openxr_message(xr_result, "get function pointer for xrGetVulkanGraphicsRequirements2KHR");
 	  return 1;
      }
 
      PFN_xrCreateVulkanInstanceKHR xrCreateVulkanInstanceKHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanInstanceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanInstanceKHR);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanInstanceKHR\n");
+	  error_openxr_message(xr_result, "get function pointer for xrCreateVulkanInstanceKHR");
 	  return 1;
      }
 
@@ -160,7 +170,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      xr_vk_requirements.next = NULL;
      xr_result = xrGetVulkanGraphicsRequirements2KHR(*xr_instance_ptr, *xr_system_id, &xr_vk_requirements);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could not get Vulkan graphics requirements due to error %d\n", xr_result);
+	  error_openxr_message(xr_result, "get Vulkan graphics requirements");
 	  return 1;
      }     
      
@@ -258,11 +268,14 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      time_message("Creating Vulkan instance");
      xr_result = xrCreateVulkanInstanceKHR(*xr_instance_ptr, &xr_vk_create_info, vk_instance_ptr, &vk_result);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not initialise Vulkan instance due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "initialise Vulkan instance");
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "initialise Vulkan instance");
+	  }
 	  return 1;
      }
      if (vk_result<0){
-	  fprintf(stderr, "Coult not initialise Vulkan instance due to Vulkan error %d\n", vk_result);
+	  error_vulkan_message(vk_result, "initialise Vulkan instance");
 	  return 1;
      }
      return 0;
@@ -282,7 +295,7 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
      PFN_xrGetVulkanGraphicsDevice2KHR xrGetVulkanGraphicsDevice2KHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrGetVulkanGraphicsDevice2KHR", (PFN_xrVoidFunction*)&xrGetVulkanGraphicsDevice2KHR);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Failed to get function pointer for xrGetVulkanGraphicsDevice2KHR\n");
+	  error_openxr_message(xr_result, "get function pointer for xrGetVulkanGraphicsDevice2KHR");
 	  return 1;
      }
      
@@ -295,7 +308,7 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 
      xr_result = xrGetVulkanGraphicsDevice2KHR(*xr_instance_ptr, &get_info, vk_phys_device_ptr);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not retrieve Vulkan physical device to use due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "retrieve Vulkan physical device to use");
 	  return 1;
      }
      return 0;
@@ -314,7 +327,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      PFN_xrCreateVulkanDeviceKHR xrCreateVulkanDeviceKHR = NULL;
      xr_result = xrGetInstanceProcAddr(*xr_instance_ptr, "xrCreateVulkanDeviceKHR", (PFN_xrVoidFunction*)&xrCreateVulkanDeviceKHR);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Failed to get function pointer for xrCreateVulkanDeviceKHR\n");
+	  error_openxr_message(xr_result, "get function pointer for xrCreateVulkanDeviceKHR");
 	  return 1;
      }
 
@@ -378,11 +391,14 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      // Return device
      xr_result = xrCreateVulkanDeviceKHR(*xr_instance_ptr, &xr_vk_device_create_info, vk_device_ptr, &vk_result);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not create Vulkan device due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "create Vulkan device");
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "initialise Vulkan instance");
+	  }
 	  return 1;
      }
      if (vk_result<0){
-	  fprintf(stderr, "Coult not initialise Vulkan instance due to Vulkan error %d\n", vk_result);
+	  error_vulkan_message(vk_result, "initialise Vulkan instance");
 	  return 1;
      }
 
@@ -438,7 +454,7 @@ int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      xr_result = xrCreateSession(*xr_instance_ptr, &xr_session_create_info, xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not initialise OpenXR session due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "initialise OpenXR session");
 	  return 1;
      }
      return 0;
@@ -453,7 +469,7 @@ int destroy_openxr_session(XrSession *xr_session_ptr){
      xr_result = xrDestroySession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not destroy OpenXR session due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "destroy OpenXR session");
 	  return 1;
      }
      return 0;
@@ -473,7 +489,7 @@ int begin_openxr_session(XrSession *xr_session_ptr, XrViewConfigurationType xr_v
      xr_result = xrBeginSession(*xr_session_ptr, &xr_session_begin_info);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not begin OpenXR session due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "begin OpenXR session");
 	  return 1;
      }
      return 0;
@@ -487,7 +503,7 @@ int end_openxr_session(XrSession *xr_session_ptr){
      xr_result = xrEndSession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult not end OpenXR session due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "end OpenXR session");
 	  return 1;
      }
      return 0;
@@ -501,7 +517,7 @@ int close_openxr_session(XrSession *xr_session_ptr){
      xr_result = xrRequestExitSession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult request end of OpenXR session due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "request end of OpenXR session");
 	  return 1;
      }
 
@@ -518,7 +534,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
      uint32_t view_configuration_count;
      xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, 0, &view_configuration_count, NULL);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult get view configuration count due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "get view configuration count");
 	  return 1;
      }
      fprintf(stdout, "%u view configurations available", view_configuration_count);
@@ -528,7 +544,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
 
      xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, view_coinfiguration_count, &view_configuration_count, view_configuration_types);
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could not enumerate view configurations due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "enumerate view configurations");
 	  return 1;
      }
 
@@ -570,7 +586,7 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
 						   &(xr_vcv_set_ptr->vcv));
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could not get view configuration views due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "get view configuration views");
 	  return 1;
      }
 }
@@ -603,7 +619,7 @@ int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_s
      xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult initialise OpenXR swapchain due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "initialise OpenXR swapchain");
 	  return 1;
      }
 
@@ -618,7 +634,7 @@ int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
      xr_result = xrDestroySwapchain(*xr_swapchain_ptr);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Coult close OpenXR swapchain due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "close OpenXR swapchain");
 	  return 1;
      }
 
@@ -647,7 +663,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrWaitFrame(*xr_session_ptr, &xr_frame_wait_info, &xr_frame_state);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could get OpenXR frame state due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "get OpenXR frame state");
 	  return 1;
      }
 
@@ -659,7 +675,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrBeginFrame(*xr_session_ptr, xr_frame_begin_info);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could not begin OpenXR frame due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "begin OpenXR frame");
 	  return 1;
      }
 
@@ -686,7 +702,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrCreateReferenceSpace(*xr_session_ptr, reference_space_create_info_view, reference_space_view);
 
      if (XR_FAILED(xr_result)){
-	  fprintf(stderr, "Could not get reference space due to OpenXR error %d\n", xr_result);
+	  error_openxr_message(xr_result, "get reference space");
 	  return 1;
      }
 
