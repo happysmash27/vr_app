@@ -580,12 +580,24 @@ int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_s
      // Return variables
      XrResult xr_result;
 
+     //Get views... here, I think?
+
+     // Get formats
+     // Inside this function instead of seperate to get capacity
+     uint32_t format_count;
+     xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &format_count, NULL);
+     int64_t format_arr[format_count];
+     xrEnumberateSwapchainFormats(*xr_session_ptr, format_count, &format_count, format_arr);
+     
+
      struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
 	  .next = NULL,
 	  // We are only rendering a static test pattern for now, hence the name of the program
 	  // This will be changed when this project is used as a basis for future improvement
 	  .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
+	  .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+	  
      };
 
      xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
