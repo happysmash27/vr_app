@@ -606,6 +606,16 @@ int64_t select_openxr_format(xr_formats *available_formats, int64_t preferred_fo
      return fallback_format;
 }
 
+int check_openxr_format(xr_formats *available_formats, int64_t check_format){
+     for (int i=0; i<available_formats->count; i++){
+	  if (available_formats->formats[i] == check_format){
+	       return 0;
+	  }
+     }
+     fprintf("Requested format %d is not available!\n")
+     return 1;
+}
+
 int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -622,8 +632,11 @@ int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_s
      xrEnumberateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
 				  available_formats.formats);
      // Run function to select format
-     // For testing purposes no alpha channel fr now. 
-     select_openxr_format(*available_formats, VK_FORMAT_R8G8B8A8_SRGB, R8G8B8);
+     // For testing purposes no alpha channel fr now.
+     if (check_openxr_format(VK_FORMAT_R8G8B8_SRGB)){
+	  fprintf(stderr, "Error: Required format is not supported");
+	  return 1;
+     }
 
      struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
