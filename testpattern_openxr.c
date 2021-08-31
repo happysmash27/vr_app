@@ -558,41 +558,10 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
 }
 
 struct xr_vcv_set{
-     uint32_t view_count;
+     uint32_t count;
      //VCV = View Configuration View. Too long to write so shortening it. 
-     XrViewConfigurationView *vcv;
+     XrViewConfigurationView *vcvs;
 };
-
-int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
-				       XrViewConfigurationType xr_vct,
-				       struct xr_vcv_set *xr_vcv_set_ptr){
-     
-     // Return variables
-     XrResult xr_result;
-
-     //Would do this if we were getting the number
-     //But this should already be defined from previous functions
-     uint32_t real_view_count;
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &real_view_count, NULL);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get view configuration view count");
-	  return 1;
-     }
-     if (real_view_count != xr_vcv_set_ptr->view_count){
-	  fprintf(stderr, "Error: Number of views in xr_vcv_set %d does not match actual amount of views %d!\n",
-		  xr_vcv_set_ptr->view_count, real_view_count);
-	  return 2;
-     }
-
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
-						   xr_vcv_set_ptr->view_count, &(xr_vcv_set_ptr->view_count),
-						   xr_vcv_set_ptr->vcv);
-
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get view configuration views");
-	  return 1;
-     }
-}
 
 struct imgsize{
      uint32_t width;
@@ -602,17 +571,17 @@ struct imgsize{
 void set_imgsize_from_vcvs(struct xr_vcv_set* xr_vcv_set, struct imgsize *imgsize){
      imgsize->width = 0;
      imgsize->height = 0;
-     for (int i=0; i<xr_vcv_set->view_count; i++){
+     for (int i=0; i<xr_vcv_set->count; i++){
 	  fprintf(stdout, "Recommended image width of vcv %d: %d\n", i,
-		  xr_vcv_set->vcv[i].recommendedImageRectWidth);
+		  xr_vcv_set->vcvs[i].recommendedImageRectWidth);
 	  fprintf(stdout, "Recommended image height of vcv %d: %d\n", i,
-		  xr_vcv_set->vcv[i].recommendedImageRectHeight);
+		  xr_vcv_set->vcvs[i].recommendedImageRectHeight);
 	  // The weird operator we use is explained here:
 	  // https://publications.gbdirect.co.uk//c_book/chapter3/strange_operators.html
-	  imgsize->width = (xr_vcv_set->vcv[i].recommendedImageRectWidth > imgsize->width) ?
-	       xr_vcv_set->vcv[i].recommendedImageRectWidth : imgsize->width;
-	  imgsize->height = (xr_vcv_set->vcv[i].recommendedImageRectHeight > imgsize->height) ?
-	       xr_vcv_set->vcv[i].recommendedImageRectHeight : imgsize->height;
+	  imgsize->width = (xr_vcv_set->vcvs[i].recommendedImageRectWidth > imgsize->width) ?
+	       xr_vcv_set->vcvs[i].recommendedImageRectWidth : imgsize->width;
+	  imgsize->height = (xr_vcv_set->vcvs[i].recommendedImageRectHeight > imgsize->height) ?
+	       xr_vcv_set->vcvs[i].recommendedImageRectHeight : imgsize->height;
      }
      fprintf(stdout, "Using image size %dx%d", imgsize->width, imgsize->height);
 }
@@ -701,7 +670,7 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
 
 
 int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				    XrViewConfigurationType *xr_vct_ptr,
+				    XrViewConfigurationType *xr_vct,
 				    XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -710,11 +679,18 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
      struct xr_vcv_set xr_vcvs;
-     if (get_openxr_view_configuration_views(xr_instance_ptr, xr_system_id, *xr_vct_ptr,
-					     &xr_vcvs)){
-	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in getting OpenXR view configuration views\n");
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &xr_vcvs->count, NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration view count");
 	  return 1;
      }
+     XrViewConfigurationView vcv_array[xr_vcvs.count];
+     xr_vcvs.vcvs = vsv_array;
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
+						   xr_vcvs->count, &(xr_vcvs->count),
+						   xr_vcvs->vcvs);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration views");
      //And then we can get the size of our image needed
      struct imgsize imgsize;
      set_imgsize_from_vcvs(&xr_vcvs, &imgsize);
@@ -1025,7 +1001,7 @@ int main (int argc, char **argv) {
      }
 
      XrSwapchain xr_swapchain;
-     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, &xr_vct,
+     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, xr_vct,
 					&xr_swapchain)){
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
