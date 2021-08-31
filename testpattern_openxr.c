@@ -698,6 +698,7 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
 
 
 int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+				    XrViewConfigurationType *xr_vct_ptr,
 				    XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -705,14 +706,8 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
-     XrViewConfigurationType xr_system_vct;
-     if (get_openxr_view_configuration_type(xr_instance_ptr, xr_system_id,
-					    &xr_system_vct)){
-	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in getting OpenXR view configuration type\n");
-	  return 1;
-     }
      struct xr_vcv_set xr_vcvs;
-     if (get_openxr_view_configuration_views(xr_instance_ptr,xr_system_id, xr_system_vct,
+     if (get_openxr_view_configuration_views(xr_instance_ptr, xr_system_id, *xr_vct_ptr,
 					     &xr_vcvs)){
 	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in getting OpenXR view configuration views\n");
 	  return 1;
@@ -1027,7 +1022,7 @@ int main (int argc, char **argv) {
      }
 
      XrSwapchain xr_swapchain;
-     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session,
+     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, &xr_vct,
 					&xr_swapchain)){
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
