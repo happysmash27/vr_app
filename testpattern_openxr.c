@@ -592,6 +592,29 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
      }
 }
 
+struct imgsize{
+     uint32_t width;
+     uint32_t height;
+};
+
+void set_imgsize_from_vcvs(struct *xr_vcv_set, struct imgsize *imgsize){
+     imgsize->width = 0;
+     imgsize->height = 0;
+     for (int i=0; i<xr_vcv_set->view_count; i++){
+	  fprintf(stdout, "Recommended image width of vcv %d: %d\n", i,
+		  xr_vcv_set->vcv[i]->recommendedImageRectWidth);
+	  fprintf(stdout, "Recommended image height of vcv %d: %d\n", i,
+		  xr_vcv_set->vcv[i]->recommendedImageRectHeight);
+	  // The weird operator we use is explained here:
+	  // https://publications.gbdirect.co.uk//c_book/chapter3/strange_operators.html
+	  imgsize->width = (xr_vcv_set->vcv[i]->recommendedImageRectWidth > imgsize->width) ?
+	       xr_vcv_set->vcv[i]->recommendedImageRectWidth : imgsize->width;
+	  imgsize->height = (xr_vcv_set->vcv[i]->recommendedImageRectHeight > imgsize->height) ?
+	       xr_vcv_set->vcv[i]->recommendedImageRectHeight : imgsize->height;
+     }
+     fprintf(stdout, "Using image size %dx%d", imgsize->width, imgsize->height);
+}
+
 
 struct xr_formats {
      uint32_t count;
@@ -673,12 +696,29 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
 }
 
 
-int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr){
+int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+				    XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
      XrResult xr_result;
 
      //Get views... here, I think?
+     //We will have to add more variables as input, unfortunately, but I see no other function that gets width
+     XrViewConfigurationType xr_system_vct;
+     if (get_openxr_view_configuration_type(xr_instance_ptr, xr_system_id,
+					    &xr_system_vct)){
+	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in getting OpenXR view configuration type\n");
+	  return 1;
+     }
+     struct xr_vcv_set xr_vcvs;
+     if (get_openxr_view_configuration_views(xr_instance_ptr,xr_system_id, xr_system_vct,
+					     &xr_vcvs)){
+	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in getting OpenXR view configuration views\n");
+	  return 1;
+     }
+     //And then we can get the size of our image needed
+     struct imgsize imgsize;
+     set_imgsize_from_vcvs(&xr_vcvs, &imgsize)
 
      // Get formats
      // Inside this function instead of seperate to allocate array in right capacity without using heap
@@ -708,7 +748,14 @@ int init_openxr_vk_swapchain_static(XrSession *xr_session_ptr, XrSwapchain *xr_s
 	  // This will be changed when this project is used as a basis for future improvement
 	  .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
 	  .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-	  .format = selected_format
+	  .format = selected_format,
+	  //Not sure what this should be, so using 1 for now
+	  sampleCount = 1,
+	  width = imgsize.width,
+	  height = imgsize.height,
+	  faceCount = 1,
+	  arraySize = xr_vcvs.view_count,
+	  mipCount = 1
      };
 
      xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
@@ -971,6 +1018,19 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR session initiated");
      }
 
+     XrSwapchain xr_swapchain;
+     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session_ptr,
+					&xr_swapchain)){
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("Initialised OpenXR swapchain");
+     }
+
      
      //while (running) {
 	  //Process events. 
@@ -978,6 +1038,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
+     destroy_openxr_swapchain(&xr_swapchain);
      close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
      destroy_vulkan_device(&vk_device, &vk_queue_index_list);
