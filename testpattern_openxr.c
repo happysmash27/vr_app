@@ -583,7 +583,7 @@ void set_imgsize_from_vcvs(struct xr_vcv_set* xr_vcv_set, struct imgsize *imgsiz
 	  imgsize->height = (xr_vcv_set->vcvs[i].recommendedImageRectHeight > imgsize->height) ?
 	       xr_vcv_set->vcvs[i].recommendedImageRectHeight : imgsize->height;
      }
-     fprintf(stdout, "Using image size %dx%d", imgsize->width, imgsize->height);
+     fprintf(stdout, "Using image size %dx%d\n", imgsize->width, imgsize->height);
 }
 
 
@@ -670,7 +670,7 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
 
 
 int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				    XrViewConfigurationType *xr_vct,
+				    XrViewConfigurationType xr_vct,
 				    XrSwapchain *xr_swapchain_ptr){
      
      // Return variables
@@ -679,18 +679,19 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
      struct xr_vcv_set xr_vcvs;
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &xr_vcvs->count, NULL);
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &xr_vcvs.count, NULL);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get view configuration view count");
 	  return 1;
      }
      XrViewConfigurationView vcv_array[xr_vcvs.count];
-     xr_vcvs.vcvs = vsv_array;
+     xr_vcvs.vcvs = vcv_array;
      xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
-						   xr_vcvs->count, &(xr_vcvs->count),
-						   xr_vcvs->vcvs);
+						   xr_vcvs.count, &xr_vcvs.count,
+						   xr_vcvs.vcvs);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get view configuration views");
+     }
      //And then we can get the size of our image needed
      struct imgsize imgsize;
      set_imgsize_from_vcvs(&xr_vcvs, &imgsize);
@@ -729,7 +730,7 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 	  .width = imgsize.width,
 	  .height = imgsize.height,
 	  .faceCount = 1,
-	  .arraySize = xr_vcvs.view_count,
+	  .arraySize = xr_vcvs.count,
 	  .mipCount = 1
      };
 
