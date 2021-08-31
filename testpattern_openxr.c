@@ -3,7 +3,6 @@
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
-#include <vulkan/vulkan/vk_enum_string_helper.h>
 #define XR_USE_GRAPHICS_API_VULKAN
 //#define XR_EXTENSION_PROTOTYPES
 #include <openxr/openxr.h>
@@ -100,7 +99,7 @@ int init_openxr_instance(XrInstance *instance_ptr){
 
 int destroy_openxr_instance(XrInstance *instance_ptr){
      fprintf(stderr, "Destroying OpenXR instance... \n");
-     XrResult result = XR_FAILED(xrDestroyInstance(*instance_ptr))
+     XrResult result = XR_FAILED(xrDestroyInstance(*instance_ptr));
      if(result){
 	  error_openxr_message(result, "destroy instance");
 	  return 1;
@@ -114,7 +113,7 @@ int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
      get_info.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
      XrResult result = XR_FAILED(xrGetSystem(*instance_ptr, &get_info, system_id));
      if(result){
-	  error_openxr_message(result "get OpenXR system ID");
+	  error_openxr_message(result, "get OpenXR system ID");
 	  return 1;
      }
      //Doesn't really seem to work like I would expect; system_id is apparently a pointer to a pointer to a pointer??
@@ -533,7 +532,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
      
      //Get number of view configuration
      uint32_t view_configuration_count;
-     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, 0, &view_configuration_count, NULL);
+     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *xr_system_id, 0, &view_configuration_count, NULL);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get view configuration count");
 	  return 1;
@@ -543,7 +542,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
      //Get view configurations
      XrViewConfigurationType view_configuration_types[view_configuration_count];
 
-     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *system_id, view_coinfiguration_count, &view_configuration_count, view_configuration_types);
+     xr_result = xrEnumerateViewConfigurations(*xr_instance_ptr, *xr_system_id, view_configuration_count, &view_configuration_count, view_configuration_types);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "enumerate view configurations");
 	  return 1;
@@ -562,7 +561,7 @@ struct xr_vcv_set{
      uint32_t view_count;
      //VCV = View Configuration View. Too long to write so shortening it. 
      XrViewConfigurationView *vcv;
-}
+};
 
 int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 				       XrViewConfigurationType xr_vct,
@@ -574,7 +573,7 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
      //Would do this if we were getting the number
      //But this should already be defined from previous functions
      uint32_t real_view_count;
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, real_view_count, NULL);
+     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &real_view_count, NULL);
 
      if (real_view_count != xr_vcv_set_ptr->view_count){
 	  fprintf(stderr, "Error: Number of views xr_vcv_set %d does not match actual amount of views %d!\n",
@@ -584,7 +583,7 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
 
      xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
 						   xr_vcv_set_ptr->view_count, &(xr_vcv_set_ptr->view_count),
-						   &(xr_vcv_set_ptr->vcv));
+						   xr_vcv_set_ptr->vcv);
 
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get view configuration views");
@@ -597,20 +596,20 @@ struct imgsize{
      uint32_t height;
 };
 
-void set_imgsize_from_vcvs(struct *xr_vcv_set, struct imgsize *imgsize){
+void set_imgsize_from_vcvs(struct xr_vcv_set* xr_vcv_set, struct imgsize *imgsize){
      imgsize->width = 0;
      imgsize->height = 0;
      for (int i=0; i<xr_vcv_set->view_count; i++){
 	  fprintf(stdout, "Recommended image width of vcv %d: %d\n", i,
-		  xr_vcv_set->vcv[i]->recommendedImageRectWidth);
+		  xr_vcv_set->vcv[i].recommendedImageRectWidth);
 	  fprintf(stdout, "Recommended image height of vcv %d: %d\n", i,
-		  xr_vcv_set->vcv[i]->recommendedImageRectHeight);
+		  xr_vcv_set->vcv[i].recommendedImageRectHeight);
 	  // The weird operator we use is explained here:
 	  // https://publications.gbdirect.co.uk//c_book/chapter3/strange_operators.html
-	  imgsize->width = (xr_vcv_set->vcv[i]->recommendedImageRectWidth > imgsize->width) ?
-	       xr_vcv_set->vcv[i]->recommendedImageRectWidth : imgsize->width;
-	  imgsize->height = (xr_vcv_set->vcv[i]->recommendedImageRectHeight > imgsize->height) ?
-	       xr_vcv_set->vcv[i]->recommendedImageRectHeight : imgsize->height;
+	  imgsize->width = (xr_vcv_set->vcv[i].recommendedImageRectWidth > imgsize->width) ?
+	       xr_vcv_set->vcv[i].recommendedImageRectWidth : imgsize->width;
+	  imgsize->height = (xr_vcv_set->vcv[i].recommendedImageRectHeight > imgsize->height) ?
+	       xr_vcv_set->vcv[i].recommendedImageRectHeight : imgsize->height;
      }
      fprintf(stdout, "Using image size %dx%d", imgsize->width, imgsize->height);
 }
@@ -625,15 +624,17 @@ void print_formats(struct xr_formats *formats){
      if (formats->count > 0){
 	  int i;
 	  for (i=0; i<(formats->count-1); i++){
-	       fprintf(stdout, "%d, ", formats->formats[i]);
+	       fprintf(stdout, "%ld, ", formats->formats[i]);
 	  }
-	  fprintf(stdout, "%d\n", formats->formats[i]);
+	  fprintf(stdout, "%ld\n", formats->formats[i]);
      } else {
 	  fprintf(stdout, "None\n");
      }
 }
 
-void print_formats_vk(struct xr_formats *formats){
+// string_VkFormat is apparently not meant to be used by other programs
+// TODO: Make or find custom implementation of this
+/*void print_formats_vk(struct xr_formats *formats){
      if (formats->count > 0){
 	  int i;
 	  for (i=0; i<(formats->count-1); i++){
@@ -643,7 +644,7 @@ void print_formats_vk(struct xr_formats *formats){
      } else {
 	  fprintf(stdout, "None\n");
      }
-}
+}*/
 
 int select_openxr_format(struct xr_formats *available_formats, struct xr_formats *format_list, int64_t *return_format){
      fprintf(stdout, "Available formats: ");
@@ -654,7 +655,7 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
      for (int i=0; i<format_list->count; i++){
 	  for (int j=0; j<available_formats->count; j++){
 	       if (available_formats->formats[j] == format_list->formats[i]){
-		    fprintf(stdout, "Choosing format: %d\n", available_formats->formats[j]);
+		    fprintf(stdout, "Choosing format: %ld\n", available_formats->formats[j]);
 		    *return_format = available_formats->formats[j];
 		    return 0;
 	       }
@@ -665,7 +666,7 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
      return 1;
 }
 
-int select_openxr_format_vk(struct xr_formats *available_formats, struct xr_formats *format_list, int64_t *return_format){
+/*int select_openxr_format_vk(struct xr_formats *available_formats, struct xr_formats *format_list, int64_t *return_format){
      fprintf(stdout, "Available formats: ");
      print_formats_vk(available_formats);
      fprintf(stdout, "Requested formats: ");
@@ -683,7 +684,7 @@ int select_openxr_format_vk(struct xr_formats *available_formats, struct xr_form
 
      fprintf(stderr, "Error: No requested formats are available\n");
      return 1;
-}
+}*/
 
 int check_openxr_format(struct xr_formats *available_formats, int64_t check_format){
      for (int i=0; i<available_formats->count; i++){
@@ -691,7 +692,7 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
 	       return 0;
 	  }
      }
-     fprintf("Requested format %d is not available!\n")
+     fprintf(stderr, "Requested format %ld is not available!\n", check_format);
      return 1;
 }
 
@@ -718,25 +719,25 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
      }
      //And then we can get the size of our image needed
      struct imgsize imgsize;
-     set_imgsize_from_vcvs(&xr_vcvs, &imgsize)
+     set_imgsize_from_vcvs(&xr_vcvs, &imgsize);
 
      // Get formats
      // Inside this function instead of seperate to allocate array in right capacity without using heap
      struct xr_formats available_formats;
      xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &(available_formats.count), NULL);
-     int64_t format_arr[format_count];
+     int64_t format_arr[available_formats.count];
      available_formats.formats = format_arr;
-     xrEnumberateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
+     xrEnumerateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
 				  available_formats.formats);
      // Run function to select format
      // For testing purposes no alpha channel for now, and only one format possible.
-     int64_t needed_format = VK_FORMAT_R8G8B8;
+     int64_t needed_format = VK_FORMAT_R8G8B8_SRGB;
      struct xr_formats request_formats = {
-	  count = 1;
-	  formats = &needed_format;
+	  .count = 1,
+	  .formats = &needed_format
      };
      int64_t selected_format;
-     if (select_openxr_format_vk(&available_formats, &request_formats, &selected_format)){
+     if (select_openxr_format(&available_formats, &request_formats, &selected_format)){
 	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in requesting format\n");
 	  return 1;
      }
@@ -750,12 +751,12 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 	  .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
 	  .format = selected_format,
 	  //Not sure what this should be, so using 1 for now
-	  sampleCount = 1,
-	  width = imgsize.width,
-	  height = imgsize.height,
-	  faceCount = 1,
-	  arraySize = xr_vcvs.view_count,
-	  mipCount = 1
+	  .sampleCount = 1,
+	  .width = imgsize.width,
+	  .height = imgsize.height,
+	  .faceCount = 1,
+	  .arraySize = xr_vcvs.view_count,
+	  .mipCount = 1
      };
 
      xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
@@ -800,7 +801,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 
      struct XrFrameState xr_frame_state = {
 	  .type = XR_TYPE_FRAME_STATE
-     }
+     };
 
      xr_result = xrWaitFrame(*xr_session_ptr, &xr_frame_wait_info, &xr_frame_state);
 
@@ -814,7 +815,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	  .next = NULL
      };
 
-     xr_result = xrBeginFrame(*xr_session_ptr, xr_frame_begin_info);
+     xr_result = xrBeginFrame(*xr_session_ptr, &xr_frame_begin_info);
 
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "begin OpenXR frame");
@@ -826,10 +827,10 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      struct XrReferenceSpaceCreateInfo reference_space_create_info_view = {
 	  .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
 	  .next = NULL,
-	  .referenceSpaceType = REFERENCE_SPACE_TYPE_VIEW,
+	  .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW,
 	  .poseInReferenceSpace = {
 	       .orientation = {
-		    .x = 0;
+		    .x = 0,
 		    .y = 0,
 		    .z = 0,
 		    .w = 1
@@ -841,7 +842,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	       }
 	  }
      };
-     xr_result = xrCreateReferenceSpace(*xr_session_ptr, reference_space_create_info_view, reference_space_view);
+     xr_result = xrCreateReferenceSpace(*xr_session_ptr, &reference_space_create_info_view, &reference_space_view);
 
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get reference space");
@@ -862,27 +863,34 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       0, &xr_view_count, NULL);
      XrView xr_views[xr_view_count];
+     uint32_t xr_located_view_count;
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       xr_view_count, &xr_located_view_count, xr_views);
-     
 
+     //TODO: Change this
+     //Just putting this so everything compiles; the function isn't done yet
+     uint32_t num_displays = xr_located_view_count;
+     
      XrCompositionLayerBaseHeader *layers[num_displays];
-     struct XrCompositionLayerProjection projection_layers[num_displays];
+     XrCompositionLayerProjection projection_layers[num_displays];
      for (int i=0; i<num_displays; i++){
 	  projection_layers[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
 	  projection_layers[i].next = NULL;
 	  projection_layers[i].layerFlags = 0;
 	  projection_layers[i].space = reference_space_view;
-	  projection_layers[i].viewCount = view_configuration_num_displays;
-	  projection_layers[i].views = {
-	       .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW,
-	       .next = NULL,
-	       .pose = xr_views.pose,
-	       .fov = xr_views.fov,
-	       .subImage = NULL
-	  }
+	  projection_layers[i].viewCount = num_displays;
+	  XrCompositionLayerProjectionView projection_views[xr_view_count];
+	  for (int j=0; j<xr_view_count; j++){
+	       projection_views[j].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+	       projection_views[j].next = NULL;
+	       projection_views[j].pose = xr_views[j].pose;
+	       projection_views[j].fov = xr_views[j].fov;
+	       //projection_views[j].subImage = NULL;
+	  };
+	  projection_layers[i].views = projection_views;
 
-	  layers[i] = &projection_layers[i];
+	  //Needs cast. Is this ideal, or should I just make the other variable XrCompositionLayerProjection in the first place?
+	  layers[i] = (XrCompositionLayerBaseHeader *)&projection_layers[i];
      }
 	  
 
@@ -891,11 +899,11 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	  .next = NULL,
 	  .displayTime = xr_frame_state.predictedDisplayTime,//XR frame state tells us when to render it
 	  .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-	  .layerCount = num_displays,
-	  .layers = &layers //Don't know how to get these yet
+	  .layerCount = num_displays
+	  //.layers = &layers //Don't know how to get these yet
      };
 
-     xr_result = xrEndFrame(*xr_session_ptr, xr_frame_end_info);
+     xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
 }
 
 struct openxr_prepare {
@@ -1019,7 +1027,7 @@ int main (int argc, char **argv) {
      }
 
      XrSwapchain xr_swapchain;
-     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session_ptr,
+     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session,
 					&xr_swapchain)){
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
