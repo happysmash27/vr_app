@@ -574,7 +574,10 @@ int get_openxr_view_configuration_views(XrInstance *xr_instance_ptr, XrSystemId 
      //But this should already be defined from previous functions
      uint32_t real_view_count;
      xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &real_view_count, NULL);
-
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration view count");
+	  return 1;
+     }
      if (real_view_count != xr_vcv_set_ptr->view_count){
 	  fprintf(stderr, "Error: Number of views in xr_vcv_set %d does not match actual amount of views %d!\n",
 		  xr_vcv_set_ptr->view_count, real_view_count);
