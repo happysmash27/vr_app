@@ -537,7 +537,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
 	  error_openxr_message(xr_result, "get view configuration count");
 	  return 1;
      }
-     fprintf(stdout, "%u view configurations available", view_configuration_count);
+     fprintf(stdout, "%u view configurations available\n", view_configuration_count);
 
      //Get view configurations
      XrViewConfigurationType view_configuration_types[view_configuration_count];
@@ -549,10 +549,10 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
      }
 
      for (int i=0; i<view_configuration_count; i++){
-	  fprintf(stdout, "View configuration available: %u", view_configuration_types[i]);
+	  fprintf(stdout, "View configuration available: %u\n", view_configuration_types[i]);
      }
 
-     fprintf(stderr, "Using view configuration type %u", view_configuration_types[0]);
+     fprintf(stdout, "Using view configuration type %u\n", view_configuration_types[0]);
      *output_vct = view_configuration_types[0];
      return 0;
 }
