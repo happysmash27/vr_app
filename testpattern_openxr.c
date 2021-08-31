@@ -499,7 +499,8 @@ int end_openxr_session(XrSession *xr_session_ptr){
 
      // Return variables
      XrResult xr_result;
-     
+
+     fprintf(stderr, "Ending OpenXR Session... \n");
      xr_result = xrEndSession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
@@ -514,6 +515,7 @@ int close_openxr_session(XrSession *xr_session_ptr){
      // Return variables
      XrResult xr_result;
 
+     fprintf(stderr, "Requesting end of OpenXR session... \n");
      xr_result = xrRequestExitSession(*xr_session_ptr);
 
      if (XR_FAILED(xr_result)){
@@ -752,6 +754,7 @@ int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
      // Return variables
      XrResult xr_result;
 
+     fprintf(stderr, "Destroying OpenXR swapchain... \n");
      xr_result = xrDestroySwapchain(*xr_swapchain_ptr);
 
      if (XR_FAILED(xr_result)){
