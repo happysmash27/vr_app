@@ -705,8 +705,7 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
      xrEnumerateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
 				  available_formats.formats);
      // Run function to select format
-     // For testing purposes no alpha channel for now, and only one format possible.
-     int64_t needed_format = VK_FORMAT_R8G8B8_SRGB;
+     int64_t needed_format = VK_FORMAT_R8G8B8A8_SRGB;
      struct xr_formats request_formats = {
 	  .count = 1,
 	  .formats = &needed_format
