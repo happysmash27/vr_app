@@ -696,6 +696,8 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
      struct imgsize imgsize;
      set_imgsize_from_vcvs(&xr_vcvs, &imgsize);
 
+     time_message("Retrieved view configuration views and calculated target render size");
+
      // Get formats
      // Inside this function instead of seperate to allocate array in right capacity without using heap
      struct xr_formats available_formats;
@@ -715,6 +717,8 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in requesting format\n");
 	  return 1;
      }
+
+     time_message("Selected graphics format");
 
      struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
@@ -1010,7 +1014,7 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      } else {
-	  time_message("Initialised OpenXR swapchain");
+	  time_message("OpenXR swapchain initialised");
      }
 
      
