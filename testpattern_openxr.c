@@ -39,7 +39,11 @@ struct vk_queue_index_list {
      uint32_t *queueIndex;
 };
 
-void time_message(const char *message){
+void time_message(const char *message, ...){
+     va_list ap;
+     va_start(ap, message);
+     vfprintf(stderr, message, ap);
+     va_end(ap);
      if (!start_time_get_failed){
 	  struct timespec my_time;
 	  if (clock_gettime(CLOCK_MONOTONIC, &my_time)){
@@ -48,11 +52,11 @@ void time_message(const char *message){
 	       uint64_t time_ellapsed_ms =
 		    ((uint64_t)((my_time.tv_sec*1000)+(my_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
-	       fprintf(stderr, "%s at %lums. \n", message, time_ellapsed_ms);
+	       fprintf(stderr, " at %lums. \n", time_ellapsed_ms);
 	       return;
 	  }
      }
-     fprintf(stderr, "%s. \n", message);
+     fprintf(stderr, ". \n");
 }
 
 void error_openxr_message(XrResult error, const char *message, ...){
@@ -776,7 +780,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .mipCount = 1
 	  };
 
-	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, swapchains->swapchain[i].swapchain);
+	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, &(swapchains->swapchain[i].swapchain));
 
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "initialise OpenXR swapchain %d", i);
@@ -789,7 +793,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      return 0;
 }
 
-int destroy_openxr_swapchains(struct swapchains_wrapper *swapchains){
+int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -813,7 +817,8 @@ int destroy_openxr_swapchains(struct swapchains_wrapper *swapchains){
      return exit_status;
 }
 
-int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr, XrViewConfigurationType xr_vct){
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr, XrViewConfigurationType xr_vct,
+				xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -855,12 +860,12 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      uint32_t swapchain_img_count;
      xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, 0, &swapchain_img_count, NULL);
      if (XR_FAILED(xr_result)){
-	  error_openxr_message("retrieve swapchain image number");
+	  error_openxr_message(xr_result, "retrieve swapchain image number");
      }
      XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, swapchain_img_count, &swapchain_img_count, swapchain_imgs);
+     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
      if (XR_FAILED(xr_result)){
-	  error_openxr_message("enumerate swapchain images");
+	  error_openxr_message(xr_result, "enumerate swapchain images");
      }
      
      //Start getting swapchain images to render to
@@ -873,12 +878,13 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 		    fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
 		    acquire_swapchains_successful = 1;
 	       } else {
-		    error_openxr_message"acquire swapchain image.");
-	       return 1;
+		    error_openxr_message(xr_result, "acquire swapchain image.");
+		    return 1;
+	       }
 	  }
      }
      fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
-	     acquire_swapchain_successful, xr_frame_state.shouldRender);
+	     acquire_swapchains_successful, xr_frame_state.shouldRender);
      //We'll wait until later to acquire it, since the next image 
 
      //Get reference space to pass to projection layer struct
@@ -925,49 +931,40 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       xr_view_count, &xr_view_count, xr_views);
      
-     XrCompositionLayerBaseHeader *layers[num_displays];
-     XrCompositionLayerProjection projection_layers[num_displays];
+     //Make our projection views
+     XrCompositionLayerProjectionView projection_views[xr_view_count];
      for (uint32_t i=0; i<xr_view_count; i++){
-	  projection_layers[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
-	  projection_layers[i].next = NULL;
-	  projection_layers[i].layerFlags = 0;
-	  projection_layers[i].space = reference_space_view;
-	  projection_layers[i].viewCount = xr_view_count;
-	  XrCompositionLayerProjectionView projection_views[xr_view_count];
-	  for (uint32_t j=0; j<xr_view_count; j++){
-	       projection_views[j].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-	       projection_views[j].next = NULL;
-	       projection_views[j].pose = xr_views[j].pose;
-	       projection_views[j].fov = xr_views[j].fov;
-	       projection_views[j].subImage = {
-		    .swapchain = *xr_swapchain_ptr,
-		    .imageRect = {
-			 .offset = {
-			      .x = 0,
-			      .y = 0
-			 },
-			 .extent = {
-			      .width = NULL,
-			      .height = NULL
-			 }
-		    },
-		    .imageArrayIndex = j
-	       }
-	  }
-	  projection_layers[i].views = projection_views;
-
-	  //Needs cast. Is this ideal, or should I just make the other variable XrCompositionLayerProjection in the first place?
-	  layers[i] = (XrCompositionLayerBaseHeader *)&projection_layers[i];
+	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+	  projection_views[i].next = NULL;
+	  projection_views[i].pose = xr_views[i].pose;
+	  projection_views[i].fov = xr_views[i].fov;
+	  projection_views[i].subImage.swapchain = *xr_swapchain_ptr;
+	  projection_views[i].subImage.imageRect.offset.x = 0;
+	  projection_views[i].subImage.imageRect.offset.y = 0;
+	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
+	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
+	  projection_views[i].subImage.imageArrayIndex = i;
      }
+     //Make our projection layer
+     //Put in an array in case we want more sometime later
+     uint projection_layer_count = 1;
+     XrCompositionLayerProjection projection_layers[projection_layer_count];
+     projection_layers[0].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+     projection_layers[0].next = NULL;
+     projection_layers[0].layerFlags = 0;
+     projection_layers[0].space = reference_space_view;
+     projection_layers[0].viewCount = xr_view_count;
+     projection_layers[0].views = projection_views;
 	  
+     //I believe, we only need one projection layer, and that each sub-display is in a view, rather than layer
 
      XrFrameEndInfo xr_frame_end_info = {
 	  .type = XR_TYPE_FRAME_END_INFO,
 	  .next = NULL,
 	  .displayTime = xr_frame_state.predictedDisplayTime,//XR frame state tells us when to render it
 	  .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-	  .layerCount = num_displays
-	  //.layers = &layers //Don't know how to get these yet
+	  .layerCount = projection_layer_count,
+	  .layers = (const XrCompositionLayerBaseHeader * const*)&projection_layers
      };
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
@@ -1096,8 +1093,7 @@ int main (int argc, char **argv) {
      }
 
      struct xr_swapchains_wrapper xr_swapchains;
-     function_return = init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, xr_vct,
-					&xr_swapchains)
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
