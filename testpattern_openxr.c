@@ -1012,7 +1012,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  .layers = (const XrCompositionLayerBaseHeader * const*)&projection_layers
      };
      //Debug to see what is causing the errors
-     fprintf(stderr, "Display time: %d\n", xr_frame_state.predictedDisplayTime);
+     fprintf(stderr, "Display time: %ld\n", xr_frame_state.predictedDisplayTime);
      fprintf(stderr, "Layer count: %d\n", xr_frame_end_info.layerCount);
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
