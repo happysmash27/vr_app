@@ -344,7 +344,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      // Create queCount queues and set their priority to 7/8
      float queue_priorities[vk_queue_create_info.queueCount];
      vk_queue_create_info.pQueuePriorities = queue_priorities;
-     for (int i=0; i<vk_queue_create_info.queueCount; i++){
+     for (uint32_t i=0; i<vk_queue_create_info.queueCount; i++){
 	  queue_priorities[i] = 7/8;
      }
      //Get queue families available
@@ -355,7 +355,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      vkGetPhysicalDeviceQueueFamilyProperties(*vk_phys_device_ptr, &queue_family_property_count, queue_family_properties);
      time_message("Physical queue properties retrieved");
      //Find which queue family we should use and set it
-     for (int i=0; i<queue_family_property_count; i++){
+     for (uint32_t i=0; i<queue_family_property_count; i++){
 	  if(queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT){
 	       vk_queue_create_info.queueFamilyIndex = i;
 	       fprintf(stderr, "Queue family index: %d\n", i);
@@ -407,7 +407,7 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      vk_queue_index_list_ptr->graphics_queue_index = 0;
      vk_queue_index_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
      vk_queue_index_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
-     for (int i=0; i<vk_queue_index_list_ptr->count; i++){
+     for (uint32_t i=0; i<vk_queue_index_list_ptr->count; i++){
 	  vk_queue_index_list_ptr->queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
 	  vk_queue_index_list_ptr->queueIndex[i] = i;
      }
@@ -550,7 +550,7 @@ int get_openxr_view_configuration_type(XrInstance *xr_instance_ptr, XrSystemId *
 	  return 1;
      }
 
-     for (int i=0; i<view_configuration_count; i++){
+     for (uint32_t i=0; i<view_configuration_count; i++){
 	  fprintf(stdout, "View configuration available: %u\n", view_configuration_types[i]);
      }
 
@@ -573,7 +573,7 @@ struct imgsize{
 void set_imgsize_from_vcvs(struct xr_vcv_set* xr_vcv_set, struct imgsize *imgsize){
      imgsize->width = 0;
      imgsize->height = 0;
-     for (int i=0; i<xr_vcv_set->count; i++){
+     for (uint32_t i=0; i<xr_vcv_set->count; i++){
 	  fprintf(stdout, "Recommended image width of vcv %d: %d\n", i,
 		  xr_vcv_set->vcvs[i].recommendedImageRectWidth);
 	  fprintf(stdout, "Recommended image height of vcv %d: %d\n", i,
@@ -596,7 +596,7 @@ struct xr_formats {
 
 void print_formats(struct xr_formats *formats){
      if (formats->count > 0){
-	  int i;
+	  uint32_t i;
 	  for (i=0; i<(formats->count-1); i++){
 	       fprintf(stdout, "%ld, ", formats->formats[i]);
 	  }
@@ -610,7 +610,7 @@ void print_formats(struct xr_formats *formats){
 // TODO: Make or find custom implementation of this
 /*void print_formats_vk(struct xr_formats *formats){
      if (formats->count > 0){
-	  int i;
+	  uint32_t i;
 	  for (i=0; i<(formats->count-1); i++){
 	       fprintf(stdout, "%s, ", string_VkFormat(formats->formats[i]));
 	  }
@@ -626,8 +626,8 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
      fprintf(stdout, "Requested formats: ");
      print_formats(format_list);
      
-     for (int i=0; i<format_list->count; i++){
-	  for (int j=0; j<available_formats->count; j++){
+     for (uint32_t i=0; i<format_list->count; i++){
+	  for (uint32_t j=0; j<available_formats->count; j++){
 	       if (available_formats->formats[j] == format_list->formats[i]){
 		    fprintf(stdout, "Choosing format: %ld\n", available_formats->formats[j]);
 		    *return_format = available_formats->formats[j];
@@ -646,8 +646,8 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
      fprintf(stdout, "Requested formats: ");
      print_formats_vk(format_list);
      
-     for (int i=0; i<format_list->count; i++){
-	  for (int j=0; j<available_formats->count; j++){
+     for (uint32_t i=0; i<format_list->count; i++){
+	  for (uint32_t j=0; j<available_formats->count; j++){
 	       if (available_formats->formats[j] == format_list->formats[i]){
 		    fprintf(stdout, "Choosing format: %s\n", string_VkFormat(available_formats->formats[j]));
 		    *return_format = available_formats->formats[j];
@@ -661,7 +661,7 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
 }*/
 
 int check_openxr_format(struct xr_formats *available_formats, int64_t check_format){
-     for (int i=0; i<available_formats->count; i++){
+     for (uint32_t i=0; i<available_formats->count; i++){
 	  if (available_formats->formats[i] == check_format){
 	       return 0;
 	  }
@@ -670,10 +670,21 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
      return 1;
 }
 
+typedef struct xr_swapchain_wrapper {
+     uint32_t width;
+     uint32_t height;
+     char initialised;
+     XrSwapchain swapchain;
+};
 
-int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+typedef struct xr_swapchains_wrapper {
+     uint32_t count;
+     swapchain_wrapper* swapchain;
+};
+
+int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
 				    XrViewConfigurationType xr_vct,
-				    XrSwapchain *xr_swapchain_ptr){
+				    struct xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -693,21 +704,18 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 						   xr_vcvs.vcvs);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "get view configuration views");
+	  return 1;
      }
-     //And then we can get the size of our image needed
-     struct imgsize imgsize;
-     set_imgsize_from_vcvs(&xr_vcvs, &imgsize);
+     time_message("Retrieved view configuration views");
 
-     time_message("Retrieved view configuration views and calculated target render size");
-
-     // Get formats
+     //Retrieve formats, a function shared between both swapchains
      // Inside this function instead of seperate to allocate array in right capacity without using heap
      struct xr_formats available_formats;
      xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &(available_formats.count), NULL);
      int64_t format_arr[available_formats.count];
      available_formats.formats = format_arr;
      xrEnumerateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
-				  available_formats.formats);
+				 available_formats.formats);
      // Run function to select format
      int64_t needed_format = VK_FORMAT_R8G8B8A8_SRGB;
      struct xr_formats request_formats = {
@@ -722,47 +730,76 @@ int init_openxr_vk_swapchain_static(XrInstance *xr_instance_ptr, XrSystemId *xr_
 
      time_message("Selected graphics format");
 
-     struct XrSwapchainCreateInfo xr_swapchain_create_info = {
-	  .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
-	  .next = NULL,
-	  // We are only rendering a static test pattern for now, hence the name of the program
-	  // This will be changed when this project is used as a basis for future improvement
-	  .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
-	  .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-	  .format = selected_format,
-	  //Not sure what this should be, so using 1 for now
-	  .sampleCount = 1,
-	  .width = imgsize.width,
-	  .height = imgsize.height,
-	  .faceCount = 1,
-	  .arraySize = xr_vcvs.count,
-	  .mipCount = 1
-     };
-
-     xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
-
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "initialise OpenXR swapchain");
+     //Allocate structures to wrap our swapchain
+     //We can do this on the heap because we have a destroy function that already needs to be ran
+     //So we will do so, to simplify our code
+     swapchains->count = xr_vcvs.count;
+     swapchains->swapchain = malloc(sizeof(struct xr_swapchain_wrapper)*xr_vcvs.count);
+     if (swapchains->swapchain == NULL){
+	  perror("Failed to allocate memory to wrap swapchains");
 	  return 1;
+     }
+     time_message("Allocated swapchains wrapper");
+
+     //For each view, create a swapchain
+     for (uint32_t i=0; i<xr_vcvs.count; i++){
+	  //Set the size of our image
+	  swapchains->swapchain[i].width = xr_vcvs[i].recommendedImageRectWidth;
+	  swapchains->swapchain[i].height = xr_vcvs[i].recommendedImageRectHeight;
+
+	  struct XrSwapchainCreateInfo xr_swapchain_create_info = {
+	       .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+	       .next = NULL,
+	       // We are only rendering a static test pattern for now, hence the name of the program
+	       // This will be changed when this project is used as a basis for future improvement
+	       .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
+	       .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+	       .format = selected_format,
+	       //Not sure what this should be, so using 1 for now
+	       //The example uses som GetSupportedSwapchainSampleCount function. Look into that
+	       .sampleCount = xr_vcvs[i].recommendedSwapchainSampleCount,
+	       .width = imgsize.width,
+	       .height = imgsize.height,
+	       .faceCount = 1,
+	       .arraySize = xr_vcvs.count,
+	       .mipCount = 1
+	  };
+
+	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
+
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "initialise OpenXR swapchain");
+	       return 2;
+	  }
+	  swapchains->swapchain[i].initialised = 1;
+	  time_message("Initialised swapchain %d", i);
      }
 
      return 0;
 }
 
-int destroy_openxr_swapchain(XrSwapchain *xr_swapchain_ptr){
+int destroy_openxr_swapchains(struct swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
+     int exit_status = 0;
 
-     fprintf(stderr, "Destroying OpenXR swapchain... \n");
-     xr_result = xrDestroySwapchain(*xr_swapchain_ptr);
-
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "close OpenXR swapchain");
-	  return 1;
+     //This will stop incrementing if we find an uninitialised swapchain
+     //This is fine, since if a single swapchain wasn't initialised, none of the ones after it will be either
+     //Test this in the future; edge conditions are very unlikely to be met so could be cause for bugs
+     for (uint32_t i=0; i<swapchains->count && swapchains->swapchain[i].initialised; i++){
+	  fprintf(stderr, "Destroying OpenXR swapchain %d... \n", i);
+	  xr_result = xrDestroySwapchain(swapchains->swapchain[i].swapchain);
+	  
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "close OpenXR swapchain");
+	       exit_status = 1;
+	  }
      }
 
-     return 0;
+     free(swapchains->swapchain);
+
+     return exit_status;
 }
 
 int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr, XrViewConfigurationType xr_vct){
@@ -802,6 +839,36 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	  error_openxr_message(xr_result, "begin OpenXR frame");
 	  return 1;
      }
+
+     //Get indexes of swapchain images to acquire
+     uint32_t swapchain_img_count;
+     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, 0, &swapchain_img_count, NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message("retrieve swapchain image number");
+     }
+     XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, swapchain_img_count, &swapchain_img_count, swapchain_imgs);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message("enumerate swapchain images");
+     }
+     
+     //Start getting swapchain images to render to
+     char acquire_swapchains_successful = 0;
+     uint32_t swapchain_index;
+     for (uint32_t i=0; i<swapchain_img_count; i++){
+	  xr_result = xrAcquireSwapchainImage(*xr_swapchain_ptr, NULL, &swapchain_index);
+	  if (XR_FAILED(xr_result)){
+	       if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
+		    fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
+		    acquire_swapchains_successful = 1;
+	       } else {
+		    error_openxr_message"acquire swapchain image.");
+	       return 1;
+	  }
+     }
+     fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
+	     acquire_swapchain_successful, xr_frame_state.shouldRender);
+     //We'll wait until later to acquire it, since the next image 
 
      //Get reference space to pass to projection layer struct
      XrSpace reference_space_view;
@@ -844,30 +911,38 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       0, &xr_view_count, NULL);
      XrView xr_views[xr_view_count];
-     uint32_t xr_located_view_count;
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
-			       xr_view_count, &xr_located_view_count, xr_views);
-
-     //TODO: Change this
-     //Just putting this so everything compiles; the function isn't done yet
-     uint32_t num_displays = xr_located_view_count;
+			       xr_view_count, &xr_view_count, xr_views);
      
      XrCompositionLayerBaseHeader *layers[num_displays];
      XrCompositionLayerProjection projection_layers[num_displays];
-     for (int i=0; i<num_displays; i++){
+     for (uint32_t i=0; i<xr_view_count; i++){
 	  projection_layers[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
 	  projection_layers[i].next = NULL;
 	  projection_layers[i].layerFlags = 0;
 	  projection_layers[i].space = reference_space_view;
-	  projection_layers[i].viewCount = num_displays;
+	  projection_layers[i].viewCount = xr_view_count;
 	  XrCompositionLayerProjectionView projection_views[xr_view_count];
-	  for (int j=0; j<xr_view_count; j++){
+	  for (uint32_t j=0; j<xr_view_count; j++){
 	       projection_views[j].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
 	       projection_views[j].next = NULL;
 	       projection_views[j].pose = xr_views[j].pose;
 	       projection_views[j].fov = xr_views[j].fov;
-	       //projection_views[j].subImage = NULL;
-	  };
+	       projection_views[j].subImage = {
+		    .swapchain = *xr_swapchain_ptr,
+		    .imageRect = {
+			 .offset = {
+			      .x = 0,
+			      .y = 0
+			 },
+			 .extent = {
+			      .width = NULL,
+			      .height = NULL
+			 }
+		    },
+		    .imageArrayIndex = j
+	       }
+	  }
 	  projection_layers[i].views = projection_views;
 
 	  //Needs cast. Is this ideal, or should I just make the other variable XrCompositionLayerProjection in the first place?
@@ -901,6 +976,8 @@ int main (int argc, char **argv) {
      }
      struct timespec new_time;
      uint64_t time_ellapsed_ms;
+
+     int function_return;
      
      //Set global program name
      global_program_name = PROGRAM_NAME;
@@ -1007,9 +1084,15 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR session initiated");
      }
 
-     XrSwapchain xr_swapchain;
-     if(init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, xr_vct,
-					&xr_swapchain)){
+     struct xr_swapchains_wrapper xr_swapchains;
+     function_return = init_openxr_vk_swapchain_static(&xr_instance, &xr_system_id, &xr_session, xr_vct,
+					&xr_swapchains)
+     if(function_return){
+	  if (function_return>1){
+	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
+	       //We will also close any swapchains which were successfully opened in case one was successful, but another was not
+	       destroy_openxr_swapchains(&xr_swapchains);
+	  }
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
@@ -1027,7 +1110,7 @@ int main (int argc, char **argv) {
      //}
 
      // Clean up
-     destroy_openxr_swapchain(&xr_swapchain);
+     destroy_openxr_swapchains(&xr_swapchains);
      close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
      destroy_vulkan_device(&vk_device, &vk_queue_index_list);
