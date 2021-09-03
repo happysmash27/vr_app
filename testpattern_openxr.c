@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
@@ -54,12 +55,22 @@ void time_message(const char *message){
      fprintf(stderr, "%s. \n", message);
 }
 
-void error_openxr_message(XrResult error, const char *message){
-     fprintf(stderr, "Failed to %s due to OpenXR error %d\n", message, error);
+void error_openxr_message(XrResult error, const char *message, ...){
+     va_list ap;
+     va_start(ap, message);
+     fprintf(stderr, "Failed to ");
+     vfprintf(stderr, message, ap);
+     fprintf(stderr, " due to OpenXR error %d\n", error);
+     va_end(ap);
 }
 
-void error_vulkan_message(VkResult error, const char *message){
-     fprintf(stderr, "Failed to %s due to Vulkan error %d\n", message, error);
+void error_vulkan_message(VkResult error, const char *message, ...){
+     va_list ap;
+     va_start(ap, message);
+     fprintf(stderr, "Failed to ");
+     vfprintf(stderr, message, ap);
+     fprintf(stderr, " due to Vulkan error %d\n", error);
+     va_end(ap);
 }
 
 int init_openxr_instance(XrInstance *instance_ptr){
@@ -675,16 +686,16 @@ typedef struct xr_swapchain_wrapper {
      uint32_t height;
      char initialised;
      XrSwapchain swapchain;
-};
+} xr_swapchain_wrapper;
 
 typedef struct xr_swapchains_wrapper {
      uint32_t count;
-     swapchain_wrapper* swapchain;
-};
+     xr_swapchain_wrapper* swapchain;
+} xr_swapchains_wrapper;
 
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
 				    XrViewConfigurationType xr_vct,
-				    struct xr_swapchains_wrapper *swapchains){
+				    xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -734,7 +745,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //We can do this on the heap because we have a destroy function that already needs to be ran
      //So we will do so, to simplify our code
      swapchains->count = xr_vcvs.count;
-     swapchains->swapchain = malloc(sizeof(struct xr_swapchain_wrapper)*xr_vcvs.count);
+     swapchains->swapchain = malloc(sizeof(xr_swapchain_wrapper)*xr_vcvs.count);
      if (swapchains->swapchain == NULL){
 	  perror("Failed to allocate memory to wrap swapchains");
 	  return 1;
@@ -744,8 +755,8 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //For each view, create a swapchain
      for (uint32_t i=0; i<xr_vcvs.count; i++){
 	  //Set the size of our image
-	  swapchains->swapchain[i].width = xr_vcvs[i].recommendedImageRectWidth;
-	  swapchains->swapchain[i].height = xr_vcvs[i].recommendedImageRectHeight;
+	  swapchains->swapchain[i].width = xr_vcvs.vcvs[i].recommendedImageRectWidth;
+	  swapchains->swapchain[i].height = xr_vcvs.vcvs[i].recommendedImageRectHeight;
 
 	  struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	       .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
@@ -757,18 +768,18 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .format = selected_format,
 	       //Not sure what this should be, so using 1 for now
 	       //The example uses som GetSupportedSwapchainSampleCount function. Look into that
-	       .sampleCount = xr_vcvs[i].recommendedSwapchainSampleCount,
-	       .width = imgsize.width,
-	       .height = imgsize.height,
+	       .sampleCount = xr_vcvs.vcvs[i].recommendedSwapchainSampleCount,
+	       .width = swapchains->swapchain[i].width,
+	       .height = swapchains->swapchain[i].height,
 	       .faceCount = 1,
 	       .arraySize = xr_vcvs.count,
 	       .mipCount = 1
 	  };
 
-	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, xr_swapchain_ptr);
+	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, swapchains->swapchain[i].swapchain);
 
 	  if (XR_FAILED(xr_result)){
-	       error_openxr_message(xr_result, "initialise OpenXR swapchain");
+	       error_openxr_message(xr_result, "initialise OpenXR swapchain %d", i);
 	       return 2;
 	  }
 	  swapchains->swapchain[i].initialised = 1;
