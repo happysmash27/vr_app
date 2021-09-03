@@ -1016,6 +1016,10 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      //Debug to see what is causing the errors
      fprintf(stderr, "Display time: %ld\n", xr_frame_state.predictedDisplayTime);
      fprintf(stderr, "Layer count: %d\n", xr_frame_end_info.layerCount);
+     for (uint32_t i=0; i<xr_frame_end_info.layerCount; i++){
+	  fprintf(stderr, "Projection layer %d type: %d\n", i, projection_layers[i].type);
+	  fprintf(stderr, "Layer %d type: %d\n", i, xr_frame_end_info.layers[i]->type);
+     }
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
 
