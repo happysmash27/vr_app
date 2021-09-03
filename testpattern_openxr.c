@@ -1002,7 +1002,12 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      projection_layers[0].viewCount = xr_view_count;
      projection_layers[0].views = projection_views;
 	  
-     //I believe, we only need one projection layer, and that each sub-display is in a view, rather than layer
+     //I believe, we only need one layer, and that each sub-display is in a view, rather than layer
+     uint32_t layer_count = projection_layer_count;
+     const XrCompositionLayerBaseHeader* layers[layer_count];
+     for (int i=0; i<projection_layer_count; i++){
+	  layers[i] = (XrCompositionLayerBaseHeader *)&projection_layers[i];
+     }
 
      //End frame
      XrFrameEndInfo xr_frame_end_info = {
@@ -1011,7 +1016,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  .displayTime = xr_frame_state.predictedDisplayTime,//XR frame state tells us when to render it
 	  .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
 	  .layerCount = projection_layer_count,
-	  .layers = (const XrCompositionLayerBaseHeader * const*)&projection_layers
+	  .layers = (const XrCompositionLayerBaseHeader * const*)&layers
      };
      //Debug to see what is causing the errors
      fprintf(stderr, "Display time: %ld\n", xr_frame_state.predictedDisplayTime);
