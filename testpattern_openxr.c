@@ -177,7 +177,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      application_info.pNext = NULL;
      application_info.pApplicationName = global_program_name;
      application_info.applicationVersion = PROGRAM_VERSION;
-     application_info.pEngineName = NULL;
+     application_info.pEngineName = "\0";
      application_info.engineVersion = ENGINE_VERSION;
 
      // Get the version requirements of our runtime
@@ -269,7 +269,9 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
      vk_create_info.enabledLayerCount = vk_layers_ptr->enabledLayerCount;
      vk_create_info.ppEnabledLayerNames = vk_layers_ptr->ppEnabledLayerNames;
      vk_create_info.enabledExtensionCount = 0;
-     vk_create_info.ppEnabledExtensionNames = NULL;
+     //Just in case this fixes our uninitialised value error
+     const char *dummyextensionname = "\0";
+     vk_create_info.ppEnabledExtensionNames = &dummyextensionname;
 
      const XrVulkanInstanceCreateInfoKHR xr_vk_create_info = {
 	  .type = XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR,
@@ -900,13 +902,26 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  .displayTime = xr_frame_state.predictedDisplayTime,
 	  .space = reference_space_view
      };
-     XrViewState xr_view_state;
+     XrViewState xr_view_state = {
+	  .type = XR_TYPE_VIEW_STATE
+     };
      uint32_t xr_view_count;
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       0, &xr_view_count, NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "retrieve OpenXR view count");
+	  return 1;
+     }
      XrView xr_views[xr_view_count];
+     for (int i=0; i<xr_view_count; i++){
+	  xr_views[i].type = XR_TYPE_VIEW;
+     }
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       xr_view_count, &xr_view_count, xr_views);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "retrieve OpenXR views");
+	  return 1;
+     }
      
      //Make our projection views and render using them as input
      XrCompositionLayerProjectionView projection_views[xr_view_count];
@@ -918,6 +933,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
+	  fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
 	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
 	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
 	  if (XR_FAILED(xr_result)){
@@ -954,6 +970,19 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
 	  projection_views[i].subImage.imageArrayIndex = i;
 
+	  //Wait for our image to be available before writing to it
+	  struct XrSwapchainImageWaitInfo swapchain_wait_info = {
+	       .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+	       .next = NULL,
+	       .timeout = XR_INFINITE_DURATION
+	  };
+	  time_message("Waiting for swapchain image");
+	  xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain, &swapchain_wait_info);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "run xrWairSwapchainImage");
+	  }
+	  time_message("Finished waiting for swapchain image");
+
 	  //Do graphics work for this view
 	  render_colour_pattern_projection_vk(&projection_views[i], &swapchain_imgs[i]);
 
@@ -962,7 +991,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      }
      //Make our projection layer
      //Put in an array in case we want more sometime later
-     uint projection_layer_count = 1;
+     uint32_t projection_layer_count = 1;
      XrCompositionLayerProjection projection_layers[projection_layer_count];
      projection_layers[0].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
      projection_layers[0].next = NULL;
@@ -982,6 +1011,9 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  .layerCount = projection_layer_count,
 	  .layers = (const XrCompositionLayerBaseHeader * const*)&projection_layers
      };
+     //Debug to see what is causing the errors
+     fprintf(stderr, "Display time: %d\n", xr_frame_state.predictedDisplayTime);
+     fprintf(stderr, "Layer count: %d\n", xr_frame_end_info.layerCount);
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
 }
