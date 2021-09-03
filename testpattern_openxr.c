@@ -302,6 +302,7 @@ int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_syst
 int destroy_vulkan_instance(VkInstance *instance_ptr){
      fprintf(stderr, "Destroying Vulkan instance... \n");
      vkDestroyInstance(*instance_ptr, NULL);
+     return 0;
 }
 
 int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
@@ -439,6 +440,7 @@ int destroy_vulkan_device(VkDevice *vk_device_ptr, struct vk_queue_index_list *v
      free(vk_queue_index_list_ptr->queueFamilyIndex);
      free(vk_queue_index_list_ptr->queueIndex);
      vkDestroyDevice(*vk_device_ptr, NULL);
+     return 0;
 }
 
 int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id_ptr,
@@ -995,7 +997,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      XrCompositionLayerProjection projection_layers[projection_layer_count];
      projection_layers[0].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
      projection_layers[0].next = NULL;
-     projection_layers[0].layerFlags = 0;
+     projection_layers[0].layerFlags = XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
      projection_layers[0].space = reference_space_view;
      projection_layers[0].viewCount = xr_view_count;
      projection_layers[0].views = projection_views;
@@ -1016,6 +1018,13 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      fprintf(stderr, "Layer count: %d\n", xr_frame_end_info.layerCount);
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
+
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "end OpenXR frame");
+	  return 1;
+     }
+
+     return 0;
 }
 
 struct openxr_prepare {
@@ -1030,8 +1039,6 @@ int main (int argc, char **argv) {
      if (start_time_get_failed){
 	  perror("clock_gettime failed");
      }
-     struct timespec new_time;
-     uint64_t time_ellapsed_ms;
 
      int function_return;
      
