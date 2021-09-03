@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
-#include <unistd.h>
+#include <signal.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
@@ -22,7 +22,11 @@ static char *global_program_name;
 //static char *global_engine_name;
 //static int global_engine_version;
 
-int init_stage = 0;
+int running = 1;
+
+void stop_running(int sig){
+     running = 0;
+}
 
 //Global timing so we can get our run time in other functions and threads
 struct timespec start_time;
@@ -1174,14 +1178,14 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR swapchain initialised");
      }
 
-     submit_colour_pattern_xr_vk(&xr_session, xr_vct,
-				 &xr_swapchains);
-
-     sleep(10);
-     //while (running) {
+     //For now, just change this variable
+     //Maybe we should jump to immediately freeing everything later, but then we would need a global index of things to be freed, which would require some restructuring
+     signal(2, stop_running);
+     while (running) {
 	  //Process events. 
-	  
-     //}
+	  submit_colour_pattern_xr_vk(&xr_session, xr_vct,
+				 &xr_swapchains);
+     }
 
      // Clean up
      destroy_openxr_swapchains(&xr_swapchains);
