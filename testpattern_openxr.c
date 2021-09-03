@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <unistd.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
@@ -817,7 +818,14 @@ int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
      return exit_status;
 }
 
-int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapchain_ptr, XrViewConfigurationType xr_vct,
+int render_colour_pattern_projection_vk(XrCompositionLayerProjectionView *projection_view_ptr,
+				    XrSwapchainImageVulkanKHR *swapchain_img_ptr){
+     //You know what, do nothing!
+     //Let's see what happens after all this initialisation. 
+     return 0;
+}
+
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationType xr_vct,
 				xr_swapchains_wrapper *swapchains){
      
      // Return variables
@@ -855,37 +863,6 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	  error_openxr_message(xr_result, "begin OpenXR frame");
 	  return 1;
      }
-
-     //Get indexes of swapchain images to acquire
-     uint32_t swapchain_img_count;
-     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, 0, &swapchain_img_count, NULL);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "retrieve swapchain image number");
-     }
-     XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-     xr_result = xrEnumerateSwapchainImages(*xr_swapchain_ptr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "enumerate swapchain images");
-     }
-     
-     //Start getting swapchain images to render to
-     char acquire_swapchains_successful = 0;
-     uint32_t swapchain_index;
-     for (uint32_t i=0; i<swapchain_img_count; i++){
-	  xr_result = xrAcquireSwapchainImage(*xr_swapchain_ptr, NULL, &swapchain_index);
-	  if (XR_FAILED(xr_result)){
-	       if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
-		    fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
-		    acquire_swapchains_successful = 1;
-	       } else {
-		    error_openxr_message(xr_result, "acquire swapchain image.");
-		    return 1;
-	       }
-	  }
-     }
-     fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
-	     acquire_swapchains_successful, xr_frame_state.shouldRender);
-     //We'll wait until later to acquire it, since the next image 
 
      //Get reference space to pass to projection layer struct
      XrSpace reference_space_view;
@@ -931,19 +908,57 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
      xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
 			       xr_view_count, &xr_view_count, xr_views);
      
-     //Make our projection views
+     //Make our projection views and render using them as input
      XrCompositionLayerProjectionView projection_views[xr_view_count];
      for (uint32_t i=0; i<xr_view_count; i++){
+
+	  //Get indexes of swapchain images to acquire
+	  uint32_t swapchain_img_count;
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "retrieve swapchain image number");
+	  }
+	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "enumerate swapchain images");
+	  }
+     
+	  //Start getting swapchain images to render to
+	  char acquire_swapchains_successful = 0;
+	  uint32_t swapchain_index;
+	  for (uint32_t j=0; j<swapchain_img_count; j++){
+	       xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain, NULL, &swapchain_index);
+	       if (XR_FAILED(xr_result)){
+		    if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
+			 fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
+			 acquire_swapchains_successful = 1;
+		    } else {
+			 error_openxr_message(xr_result, "acquire swapchain image.");
+			 return 1;
+		    }
+	       }
+	  }
+	  fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
+		  acquire_swapchains_successful, xr_frame_state.shouldRender);
+	  
+	  //We'll wait until later to acquire it, since the next image 
 	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
 	  projection_views[i].next = NULL;
 	  projection_views[i].pose = xr_views[i].pose;
 	  projection_views[i].fov = xr_views[i].fov;
-	  projection_views[i].subImage.swapchain = *xr_swapchain_ptr;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
 	  projection_views[i].subImage.imageRect.offset.x = 0;
 	  projection_views[i].subImage.imageRect.offset.y = 0;
 	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
 	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
 	  projection_views[i].subImage.imageArrayIndex = i;
+
+	  //Do graphics work for this view
+	  render_colour_pattern_projection_vk(&projection_views[i], &swapchain_imgs[i]);
+
+	  //Release image
+	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
      }
      //Make our projection layer
      //Put in an array in case we want more sometime later
@@ -958,6 +973,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrSwapchain *xr_swapc
 	  
      //I believe, we only need one projection layer, and that each sub-display is in a view, rather than layer
 
+     //End frame
      XrFrameEndInfo xr_frame_end_info = {
 	  .type = XR_TYPE_FRAME_END_INFO,
 	  .next = NULL,
@@ -1110,7 +1126,10 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR swapchain initialised");
      }
 
-     
+     submit_colour_pattern_xr_vk(&xr_session, xr_vct,
+				 &xr_swapchains);
+
+     sleep(10);
      //while (running) {
 	  //Process events. 
 	  
