@@ -833,8 +833,43 @@ int render_colour_pattern_projection_vk(XrCompositionLayerProjectionView *projec
      return 0;
 }
 
-int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationType xr_vct,
-				xr_swapchains_wrapper *swapchains){
+int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space_view){
+
+     //Return variables
+     XrResult xr_result;
+
+     //Get reference space to pass to projection layer struct
+     struct XrReferenceSpaceCreateInfo reference_space_create_info_view = {
+	  .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+	  .next = NULL,
+	  .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW,
+	  .poseInReferenceSpace = {
+	       .orientation = {
+		    .x = 0,
+		    .y = 0,
+		    .z = 0,
+		    .w = 1
+	       },
+	       .position = {
+		    .x = 0,
+		    .y = 0,
+		    .z = 0
+	       }
+	  }
+     };
+     xr_result = xrCreateReferenceSpace(*xr_session_ptr, &reference_space_create_info_view, reference_space_view);
+
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get reference space");
+	  return 1;
+     }
+
+     return 0;
+}
+
+int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
+				       XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+				       xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -872,41 +907,15 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
 	  return 1;
      }
 
-     //Get reference space to pass to projection layer struct
-     XrSpace reference_space_view;
-     struct XrReferenceSpaceCreateInfo reference_space_create_info_view = {
-	  .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
-	  .next = NULL,
-	  .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW,
-	  .poseInReferenceSpace = {
-	       .orientation = {
-		    .x = 0,
-		    .y = 0,
-		    .z = 0,
-		    .w = 1
-	       },
-	       .position = {
-		    .x = 0,
-		    .y = 0,
-		    .z = 0
-	       }
-	  }
-     };
-     xr_result = xrCreateReferenceSpace(*xr_session_ptr, &reference_space_create_info_view, &reference_space_view);
-
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get reference space");
-	  return 1;
-     }
-
      // Get view number, and views for FOV (and later, to know where to render things from)
+     //TODO: Do we need to do this every time? xrCreateReferenceSpace fails when done too much, so maybe this is not supposed to be ran many times either
      XrViewLocateInfo xr_view_locate_info = {
 	  .type = XR_TYPE_VIEW_LOCATE_INFO,
 	  .next = NULL,
 	  //TODO: Link with other code
 	  .viewConfigurationType = xr_vct,
 	  .displayTime = xr_frame_state.predictedDisplayTime,
-	  .space = reference_space_view
+	  .space = *reference_space_view
      };
      XrViewState xr_view_state = {
 	  .type = XR_TYPE_VIEW_STATE
@@ -1002,7 +1011,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr, XrViewConfigurationTy
      projection_layers[0].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
      projection_layers[0].next = NULL;
      projection_layers[0].layerFlags = XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-     projection_layers[0].space = reference_space_view;
+     //TODO Note: Another use of the reference space is actually here
+     projection_layers[0].space = *reference_space_view;
      projection_layers[0].viewCount = xr_view_count;
      projection_layers[0].views = projection_views;
 	  
@@ -1178,13 +1188,23 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR swapchain initialised");
      }
 
+     XrSpace reference_space_view;
+     if (get_reference_space_view(&xr_session, &reference_space_view)){
+	  destroy_openxr_swapchains(&xr_swapchains);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     }
      //For now, just change this variable
      //Maybe we should jump to immediately freeing everything later, but then we would need a global index of things to be freed, which would require some restructuring
      signal(2, stop_running);
      while (running) {
 	  //Process events. 
-	  submit_colour_pattern_xr_vk(&xr_session, xr_vct,
-				 &xr_swapchains);
+	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
+				      &xr_swapchains);
      }
 
      // Clean up
