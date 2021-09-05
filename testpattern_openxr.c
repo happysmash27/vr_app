@@ -22,32 +22,11 @@ static char *global_program_name;
 //static char *global_engine_name;
 //static int global_engine_version;
 
-int running = 1;
-
-void stop_running(int sig){
-     if (running=1){
-	  //TODO: Make this not dirty
-	  fprintf(stderr, "Closing dirtily\n");
-	  exit(EXIT_FAILURE);
-     }
-     running = 0;
-}
+int looping = 0;
 
 //Global timing so we can get our run time in other functions and threads
 struct timespec start_time;
 int start_time_get_failed;
-
-struct vk_layers {
-     uint32_t enabledLayerCount;
-     const char* const* ppEnabledLayerNames;
-};
-
-struct vk_queue_index_list {
-     int count;
-     int graphics_queue_index;
-     uint32_t *queueFamilyIndex;
-     uint32_t *queueIndex;
-};
 
 void time_message(const char *message, ...){
      va_list ap;
@@ -203,6 +182,11 @@ int get_openxr_system_id(XrInstance *instance_ptr, XrSystemId *system_id){
 
      return 0;
 }
+
+struct vk_layers {
+     uint32_t enabledLayerCount;
+     const char* const* ppEnabledLayerNames;
+};
 
 int init_vulkan_instance_fromxr(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 				struct vk_layers *vk_layers_ptr, VkInstance *vk_instance_ptr){
@@ -398,10 +382,23 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
      return 0;
 }
 
+typedef struct vk_queue_index_list {
+     int count;
+     int graphics_queue_index;
+     uint32_t *queueFamilyIndex;
+     uint32_t *queueIndex;
+} vk_queue_index_list;
+
+typedef struct vk_device_wrapper {
+     VkDevice vk_device;
+     vk_queue_index_list vk_queue_index_list;
+} vk_device_wrapper;
+
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
-			 struct vk_layers *vk_layers_ptr, VkDevice *vk_device_ptr,
-			 struct vk_queue_index_list *vk_queue_index_list_ptr){
+			 struct vk_layers *vk_layers_ptr, //VkDevice *vk_device_ptr,
+			 //struct vk_queue_index_list *vk_queue_index_list_ptr){
+			 vk_device_wrapper *vk_device_wrapper_ptr){
 
      // Return variables
      XrResult xr_result;
@@ -473,7 +470,9 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      };
 
      // Return device
-     xr_result = xrCreateVulkanDeviceKHR(*xr_instance_ptr, &xr_vk_device_create_info, vk_device_ptr, &vk_result);
+     xr_result = xrCreateVulkanDeviceKHR(*xr_instance_ptr, &xr_vk_device_create_info,
+					 &(vk_device_wrapper_ptr->vk_device),
+					 &vk_result);
      if (XR_FAILED(xr_result)){
 	  error_openxr_message(xr_result, "create Vulkan device");
 	  if (vk_result<0){
@@ -487,46 +486,49 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      }
 
      // Return queue indexes
-     vk_queue_index_list_ptr->count = vk_queue_create_info.queueCount;
-     vk_queue_index_list_ptr->graphics_queue_index = 0;
-     vk_queue_index_list_ptr->queueFamilyIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
-     vk_queue_index_list_ptr->queueIndex = malloc(sizeof(uint32_t)*vk_queue_index_list_ptr->count);
-     for (uint32_t i=0; i<vk_queue_index_list_ptr->count; i++){
-	  vk_queue_index_list_ptr->queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
-	  vk_queue_index_list_ptr->queueIndex[i] = i;
+     vk_device_wrapper_ptr->vk_queue_index_list.count = vk_queue_create_info.queueCount;
+     vk_device_wrapper_ptr->vk_queue_index_list.graphics_queue_index = 0;
+     vk_device_wrapper_ptr->vk_queue_index_list.queueFamilyIndex =
+	  malloc(sizeof(uint32_t)*vk_device_wrapper_ptr->vk_queue_index_list.count);
+     vk_device_wrapper_ptr->vk_queue_index_list.queueIndex =
+	  malloc(sizeof(uint32_t)*vk_device_wrapper_ptr->vk_queue_index_list.count);
+     for (uint32_t i=0; i<vk_device_wrapper_ptr->vk_queue_index_list.count; i++){
+	  vk_device_wrapper_ptr->vk_queue_index_list.queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
+	  vk_device_wrapper_ptr->vk_queue_index_list.queueIndex[i] = i;
      }
 
      // Return 0
      return 0;
 }
 
-int destroy_vulkan_device(VkDevice *vk_device_ptr, struct vk_queue_index_list *vk_queue_index_list_ptr){
+int destroy_vulkan_wdevice(vk_device_wrapper *vk_device_wrapper_ptr){
      fprintf(stderr, "Destroying Vulkan device... \n");
-     free(vk_queue_index_list_ptr->queueFamilyIndex);
-     free(vk_queue_index_list_ptr->queueIndex);
-     vkDestroyDevice(*vk_device_ptr, NULL);
+     free(vk_device_wrapper_ptr->vk_queue_index_list.queueFamilyIndex);
+     free(vk_device_wrapper_ptr->vk_queue_index_list.queueIndex);
+     vkDestroyDevice(vk_device_wrapper_ptr->vk_device, NULL);
      return 0;
 }
 
 int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id_ptr,
 				 VkInstance *vk_instance_ptr, VkPhysicalDevice *vk_phys_device_ptr,
-				 VkDevice *vk_device_ptr, struct vk_queue_index_list *vk_queue_index_list_ptr,
+				 vk_device_wrapper *vk_device_wrapper_ptr,
 				 XrSession *xr_session_ptr){
 
      // Return variables
      XrResult xr_result;
 
      //Debug
-     fprintf(stderr, "Queue family index: %d\n", vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index]);
+     fprintf(stderr, "Queue family index: %d\n",
+	     vk_device_wrapper_ptr->vk_queue_index_list.queueFamilyIndex[vk_device_wrapper_ptr->vk_queue_index_list.graphics_queue_index]);
      
      struct XrGraphicsBindingVulkanKHR vk_graphics_binding = {
 	  .type = XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR,
 	  .next = NULL,
 	  .instance = *vk_instance_ptr,
 	  .physicalDevice = *vk_phys_device_ptr,
-	  .device = *vk_device_ptr,
-	  .queueFamilyIndex = vk_queue_index_list_ptr->queueFamilyIndex[vk_queue_index_list_ptr->graphics_queue_index],
-	  .queueIndex = vk_queue_index_list_ptr->queueIndex[vk_queue_index_list_ptr->graphics_queue_index]
+	  .device = vk_device_wrapper_ptr->vk_device,
+	  .queueFamilyIndex = vk_device_wrapper_ptr->vk_queue_index_list.queueFamilyIndex[vk_device_wrapper_ptr->vk_queue_index_list.graphics_queue_index],
+	  .queueIndex = vk_device_wrapper_ptr->vk_queue_index_list.queueIndex[vk_device_wrapper_ptr->vk_queue_index_list.graphics_queue_index]
      };
      
      XrSessionCreateInfo xr_session_create_info = {
@@ -1022,7 +1024,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       error_openxr_message(xr_result, "enumerate swapchain images");
 	  }
 
-	  if (!swapchains->swapchain[i].static_render||!swapchains->swapchain[i].static_rendered){
+	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
 	       //Start getting swapchain images to render to
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
@@ -1123,6 +1125,71 @@ struct openxr_prepare {
      XrSystemId xr_system_id;
 };
 
+struct objects_to_close {
+     uint32_t xr_instance_count;
+     XrInstance* xr_instance;
+
+     uint32_t xr_session_count;
+     XrSession* xr_session;
+
+     uint32_t xr_swapchains_wrapper_count;
+     struct xr_swapchains_wrapper* xr_swapchains_wrapper;
+     
+     uint32_t vk_instance_count;
+     VkInstance* vk_instance;
+
+     uint32_t vk_device_wrapper_count;
+     vk_device_wrapper* vk_device_wrapper;
+};
+
+struct objects_to_close global_closeobjs = {
+     .xr_instance_count = 0,
+     .xr_session_count = 0,
+     .xr_swapchains_wrapper_count = 0,
+     .vk_instance_count = 0,
+     .vk_device_wrapper_count = 0
+};
+
+void stop_running(int sig){
+     if (looping){
+	  fprintf(stderr, "Will quit after this frame. \n");
+	  looping = 0;
+     } else {
+	  fprintf(stderr, "Closing everything now! \n");
+	  uint32_t i, count;
+	  for (count = global_closeobjs.xr_swapchains_wrapper_count,
+		    i=0; i<count; i++)
+	  {
+	       destroy_openxr_swapchains(&global_closeobjs.xr_swapchains_wrapper[i]);
+	       global_closeobjs.xr_swapchains_wrapper_count--;
+	  }
+	  for (count = global_closeobjs.xr_session_count,
+		    i=0; i<count; i++)
+	  {
+	       close_openxr_session(&global_closeobjs.xr_session[i]);
+	       destroy_openxr_session(&global_closeobjs.xr_session[i]);
+	       global_closeobjs.xr_session_count--;
+	  }
+	  for (count = global_closeobjs.vk_device_wrapper_count,
+		    i=0; i<count; i++)
+	  {
+	       destroy_vulkan_wdevice(&global_closeobjs.vk_device_wrapper[i]);
+	       global_closeobjs.vk_device_wrapper_count--;
+	  }
+	  for (count = global_closeobjs.vk_instance_count,
+		    i=0; i<count; i++)
+	  {
+	       destroy_vulkan_instance(&global_closeobjs.vk_instance[i]);
+	       global_closeobjs.vk_instance_count--;
+	  }
+	  for (count = global_closeobjs.xr_instance_count,
+		    i=0; i<count; i++){
+	       destroy_openxr_instance(&global_closeobjs.xr_instance[i]);
+	       global_closeobjs.xr_instance_count--;
+	  }
+     }
+}
+
 int main (int argc, char **argv) {
      // Timing
      // How fast does each function take?
@@ -1151,6 +1218,11 @@ int main (int argc, char **argv) {
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
      //"A typical OpenXR program begins with a call to create an instance which establishes a connection to a runtime. "
      XrInstance xr_instance = XR_NULL_HANDLE;
+     global_closeobjs.xr_instance = &xr_instance;
+     global_closeobjs.xr_instance_count = 1;
+     //Also initialise our signal handling right before creating the first object that needs to be freed
+     signal(SIGINT, stop_running);
+     signal(SIGTERM, stop_running);
      if(init_openxr_instance(&xr_instance)){
 	  exit(EXIT_FAILURE);
      } else {
@@ -1168,6 +1240,8 @@ int main (int argc, char **argv) {
 
      // Initialise Vulkan
      VkInstance vk_instance;
+     global_closeobjs.vk_instance = &vk_instance;
+     global_closeobjs.vk_instance_count = 1;
      fprintf(stderr, "Initialising Vulkan instance... \n");
      if (init_vulkan_instance_fromxr(&xr_instance, &xr_system_id, &vk_layers, &vk_instance)){
 	  destroy_openxr_instance(&xr_instance);
@@ -1186,11 +1260,12 @@ int main (int argc, char **argv) {
 	  time_message("Vulkan physical device selected");
      }
 
-     VkDevice vk_device;
-     struct vk_queue_index_list vk_queue_index_list;
+     vk_device_wrapper vk_device_wrapper;
+     global_closeobjs.vk_device_wrapper = &vk_device_wrapper;
+     global_closeobjs.vk_device_wrapper_count = 1;
      if (create_vulkan_device(&xr_instance, &xr_system_id,
 			      &vk_instance,  &vk_phys_device,
-			      &vk_layers, &vk_device, &vk_queue_index_list)){
+			      &vk_layers, &vk_device_wrapper)){
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
@@ -1216,11 +1291,13 @@ int main (int argc, char **argv) {
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
      XrSession xr_session;
+     global_closeobjs.xr_session = &xr_session;
+     global_closeobjs.xr_session_count = 1;
      if(initialise_openxr_vk_session(&xr_instance, &xr_system_id,
 				  &vk_instance, &vk_phys_device,
-				  &vk_device, &vk_queue_index_list,
+				  &vk_device_wrapper,
 				  &xr_session)){
-	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
@@ -1230,7 +1307,7 @@ int main (int argc, char **argv) {
 
      if(begin_openxr_session(&xr_session, xr_vct)){
 	  destroy_openxr_session(&xr_session);
-	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
@@ -1239,6 +1316,8 @@ int main (int argc, char **argv) {
      }
 
      struct xr_swapchains_wrapper xr_swapchains;
+     global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
+     global_closeobjs.xr_swapchains_wrapper_count = 1;
      function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
@@ -1248,7 +1327,7 @@ int main (int argc, char **argv) {
 	  }
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
-	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
@@ -1261,18 +1340,18 @@ int main (int argc, char **argv) {
 	  destroy_openxr_swapchains(&xr_swapchains);
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
-	  destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      }
+     
      struct time_wrapper frame_time;
      frame_time.time_get_failed = 0;
      init_time_wrapper(&frame_time);
-     //For now, just change this variable
-     //Maybe we should jump to immediately freeing everything later, but then we would need a global index of things to be freed, which would require some restructuring
-     signal(2, stop_running);
-     while (running) {
+     
+     looping = 1;
+     while (looping) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
 				      &frame_time, &xr_swapchains);
@@ -1283,7 +1362,7 @@ int main (int argc, char **argv) {
      destroy_openxr_swapchains(&xr_swapchains);
      close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
-     destroy_vulkan_device(&vk_device, &vk_queue_index_list);
+     destroy_vulkan_wdevice(&vk_device_wrapper);
      destroy_vulkan_instance(&vk_instance);
      destroy_openxr_instance(&xr_instance);
 }
