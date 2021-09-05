@@ -25,6 +25,11 @@ static char *global_program_name;
 int running = 1;
 
 void stop_running(int sig){
+     if (running=1){
+	  //TODO: Make this not dirty
+	  fprintf("Closing dirtily");
+	  exit(EXIT_FAILURE);
+     }
      running = 0;
 }
 
@@ -946,21 +951,20 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      XrCompositionLayerProjectionView projection_views[xr_view_count];
      for (uint32_t i=0; i<xr_view_count; i++){
 
-	  if (!swapchains->swapchain[i].static_render||!swapchains->swapchain[i].static_rendered){
+	  //Get indexes of swapchain images to acquire
+	  uint32_t swapchain_img_count;
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "retrieve swapchain image number");
+	  }
+	  fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
+	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "enumerate swapchain images");
+	  }
 
-	       //Get indexes of swapchain images to acquire
-	       uint32_t swapchain_img_count;
-	       xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
-	       if (XR_FAILED(xr_result)){
-		    error_openxr_message(xr_result, "retrieve swapchain image number");
-	       }
-	       fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
-	       XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-	       xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
-	       if (XR_FAILED(xr_result)){
-		    error_openxr_message(xr_result, "enumerate swapchain images");
-	       }
-     
+	  if (!swapchains->swapchain[i].static_render||!swapchains->swapchain[i].static_rendered){
 	       //Start getting swapchain images to render to
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
@@ -978,18 +982,6 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       }
 	       fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
 		       acquire_swapchains_successful, xr_frame_state.shouldRender);
-	  
-	       //We'll wait until later to acquire it, since the next image 
-	       projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-	       projection_views[i].next = NULL;
-	       projection_views[i].pose = xr_views[i].pose;
-	       projection_views[i].fov = xr_views[i].fov;
-	       projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
-	       projection_views[i].subImage.imageRect.offset.x = 0;
-	       projection_views[i].subImage.imageRect.offset.y = 0;
-	       projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
-	       projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
-	       projection_views[i].subImage.imageArrayIndex = i;
 
 	       //Wait for our image to be available before writing to it
 	       struct XrSwapchainImageWaitInfo swapchain_wait_info = {
@@ -1014,6 +1006,19 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 		    swapchains->swapchain[i].static_rendered = 1;
 	       }
 	  }
+	       
+	  
+	  //We'll wait until later to acquire it, since the next image 
+	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+	  projection_views[i].next = NULL;
+	  projection_views[i].pose = xr_views[i].pose;
+	  projection_views[i].fov = xr_views[i].fov;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
+	  projection_views[i].subImage.imageRect.offset.x = 0;
+	  projection_views[i].subImage.imageRect.offset.y = 0;
+	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
+	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
+	  projection_views[i].subImage.imageArrayIndex = i;
      }
      //Make our projection layer
      //Put in an array in case we want more sometime later
@@ -1216,6 +1221,7 @@ int main (int argc, char **argv) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
 				      &xr_swapchains);
+	  time_message("Rendered frame");
      }
 
      // Clean up
