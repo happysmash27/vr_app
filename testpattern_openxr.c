@@ -118,7 +118,7 @@ void frame_time_message_from(struct time_wrapper *frame_time, const char *messag
 		    ((uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)))-
 		    ((uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)));
 	       frame_time->time = current_time;
-	       fprintf(stderr, " after %lums from %s. \n", time_ellapsed_ms, message);
+	       fprintf(stderr, " after %lums from %s. \n", time_ellapsed_ms, from);
 	       return;
 	  }
      }
