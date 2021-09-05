@@ -85,10 +85,6 @@ void frame_time_message(struct time_wrapper *frame_time, const char *message, ..
 	       frame_time->time_get_failed = 1;
 	       perror("clock_gettime failed");
 	  } else {
-	       fprintf(stderr, "Start time: %lums. End time: %lums. \n",
-		       (uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)),
-		       (uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)));
-	       fprintf(stderr, "Current time tv_sec: %lu\n", current_time.tv_sec);
 	       uint64_t time_ellapsed_ms =
 		    ((uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)))-
 		    ((uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)));
