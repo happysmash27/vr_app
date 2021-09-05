@@ -74,6 +74,13 @@ struct time_wrapper {
      char time_get_failed;
 };
 
+void init_time_wrapper(struct time_wrapper *time_wrapper){
+     if (clock_gettime(CLOCK_MONOTONIC, &(time_wrapper->time))){
+	  time_wrapper->time_get_failed = 1;
+	  perror("clock_gettime failed");
+     }
+}
+
 void frame_time_message(struct time_wrapper *frame_time, const char *message, ...){
      va_list ap;
      va_start(ap, message);
@@ -90,6 +97,28 @@ void frame_time_message(struct time_wrapper *frame_time, const char *message, ..
 		    ((uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)));
 	       frame_time->time = current_time;
 	       fprintf(stderr, " after %lums. \n", time_ellapsed_ms);
+	       return;
+	  }
+     }
+     fprintf(stderr, ". \n");
+}
+
+void frame_time_message_from(struct time_wrapper *frame_time, const char *message, const char *from, ...){
+     va_list ap;
+     va_start(ap, from);
+     vfprintf(stderr, message, ap);
+     va_end(ap);
+     if (!frame_time->time_get_failed){
+	  struct timespec current_time;
+	  if (clock_gettime(CLOCK_MONOTONIC, &current_time)){
+	       frame_time->time_get_failed = 1;
+	       perror("clock_gettime failed");
+	  } else {
+	       uint64_t time_ellapsed_ms =
+		    ((uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)))-
+		    ((uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)));
+	       frame_time->time = current_time;
+	       fprintf(stderr, " after %lums from %s. \n", time_ellapsed_ms, message);
 	       return;
 	  }
      }
@@ -1084,7 +1113,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  return 1;
      }
 
-     frame_time_message(frame_time, "Submitted frame");
+     frame_time_message_from(frame_time, "Submitted frame", "previous frame");
 
      return 0;
 }
@@ -1239,6 +1268,7 @@ int main (int argc, char **argv) {
      }
      struct time_wrapper frame_time;
      frame_time.time_get_failed = 0;
+     init_time_wrapper(&frame_time);
      //For now, just change this variable
      //Maybe we should jump to immediately freeing everything later, but then we would need a global index of things to be freed, which would require some restructuring
      signal(2, stop_running);
