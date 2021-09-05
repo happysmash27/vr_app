@@ -27,7 +27,7 @@ int running = 1;
 void stop_running(int sig){
      if (running=1){
 	  //TODO: Make this not dirty
-	  fprintf("Closing dirtily");
+	  fprintf(stderr, "Closing dirtily\n");
 	  exit(EXIT_FAILURE);
      }
      running = 0;
@@ -63,6 +63,37 @@ void time_message(const char *message, ...){
 		    ((uint64_t)((my_time.tv_sec*1000)+(my_time.tv_nsec/1e6)))-
 		    ((uint64_t)((start_time.tv_sec*1000)+(start_time.tv_nsec/1e6)));
 	       fprintf(stderr, " at %lums. \n", time_ellapsed_ms);
+	       return;
+	  }
+     }
+     fprintf(stderr, ". \n");
+}
+
+struct time_wrapper {
+     struct timespec time;
+     char time_get_failed;
+};
+
+void frame_time_message(struct time_wrapper *frame_time, const char *message, ...){
+     va_list ap;
+     va_start(ap, message);
+     vfprintf(stderr, message, ap);
+     va_end(ap);
+     if (!frame_time->time_get_failed){
+	  struct timespec current_time;
+	  if (clock_gettime(CLOCK_MONOTONIC, &current_time)){
+	       frame_time->time_get_failed = 1;
+	       perror("clock_gettime failed");
+	  } else {
+	       fprintf(stderr, "Start time: %lums. End time: %lums. \n",
+		       (uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)),
+		       (uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)));
+	       fprintf(stderr, "Current time tv_sec: %lu\n", current_time.tv_sec);
+	       uint64_t time_ellapsed_ms =
+		    ((uint64_t)((current_time.tv_sec*1000)+(current_time.tv_nsec/1e6)))-
+		    ((uint64_t)((frame_time->time.tv_sec*1000)+(frame_time->time.tv_nsec/1e6)));
+	       frame_time->time = current_time;
+	       fprintf(stderr, " after %lums. \n", time_ellapsed_ms);
 	       return;
 	  }
      }
@@ -877,8 +908,8 @@ int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space
 }
 
 int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
-				       XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
-				       xr_swapchains_wrapper *swapchains){
+				XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+				struct time_wrapper *frame_time, xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -957,7 +988,9 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
-	  fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
+	  //There is 1 swapchain image
+	  //We do not need this print function anymore, so commenting out
+	  //fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
 	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
 	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
 	  if (XR_FAILED(xr_result)){
@@ -1006,7 +1039,6 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 		    swapchains->swapchain[i].static_rendered = 1;
 	       }
 	  }
-	       
 	  
 	  //We'll wait until later to acquire it, since the next image 
 	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
@@ -1048,13 +1080,6 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  .layerCount = projection_layer_count,
 	  .layers = (const XrCompositionLayerBaseHeader * const*)&layers
      };
-     //Debug to see what is causing the errors
-     fprintf(stderr, "Display time: %ld\n", xr_frame_state.predictedDisplayTime);
-     fprintf(stderr, "Layer count: %d\n", xr_frame_end_info.layerCount);
-     for (uint32_t i=0; i<xr_frame_end_info.layerCount; i++){
-	  fprintf(stderr, "Projection layer %d type: %d\n", i, projection_layers[i].type);
-	  fprintf(stderr, "Layer %d type: %d\n", i, xr_frame_end_info.layers[i]->type);
-     }
 
      xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
 
@@ -1062,6 +1087,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  error_openxr_message(xr_result, "end OpenXR frame");
 	  return 1;
      }
+
+     frame_time_message(frame_time, "Submitted frame");
 
      return 0;
 }
@@ -1214,13 +1241,15 @@ int main (int argc, char **argv) {
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
      }
+     struct time_wrapper frame_time;
+     frame_time.time_get_failed = 0;
      //For now, just change this variable
      //Maybe we should jump to immediately freeing everything later, but then we would need a global index of things to be freed, which would require some restructuring
      signal(2, stop_running);
      while (running) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
-				      &xr_swapchains);
+				      &frame_time, &xr_swapchains);
 	  time_message("Rendered frame");
      }
 
