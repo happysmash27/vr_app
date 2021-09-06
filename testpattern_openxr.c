@@ -438,14 +438,14 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      //For debuggins, list all the queue flags
      for (uint32_t i=0; i<queue_family_property_count; i++){
 	  fprintf(stderr, "Queue family %u properties, value %u: \n", i, queue_family_properties[i].queueFlags);
-	  fprintf(stderr, "VK_QUEUE_GRAPHICS_BIT: %d\n", queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT);
-	  fprintf(stderr, "VK_QUEUE_COMPUTE_BIT: %d\n", queue_family_properties[i].queueFlags|VK_QUEUE_COMPUTE_BIT);
-	  fprintf(stderr, "VK_QUEUE_TRANSFER_BIT: %d\n", queue_family_properties[i].queueFlags|VK_QUEUE_TRANSFER_BIT);
-	  fprintf(stderr, "VK_QUEUE_SPARSE_BINDING_BIT: %d\n", queue_family_properties[i].queueFlags|VK_QUEUE_SPARSE_BINDING_BIT);
+	  fprintf(stderr, "VK_QUEUE_GRAPHICS_BIT: %d\n", queue_family_properties[i].queueFlags&VK_QUEUE_GRAPHICS_BIT);
+	  fprintf(stderr, "VK_QUEUE_COMPUTE_BIT: %d\n", queue_family_properties[i].queueFlags&VK_QUEUE_COMPUTE_BIT);
+	  fprintf(stderr, "VK_QUEUE_TRANSFER_BIT: %d\n", queue_family_properties[i].queueFlags&VK_QUEUE_TRANSFER_BIT);
+	  fprintf(stderr, "VK_QUEUE_SPARSE_BINDING_BIT: %d\n", queue_family_properties[i].queueFlags&VK_QUEUE_SPARSE_BINDING_BIT);
      }
      //Find which queue family we should use and set it
      for (uint32_t i=0; i<queue_family_property_count; i++){
-	  if(queue_family_properties[i].queueFlags|VK_QUEUE_GRAPHICS_BIT){
+	  if(queue_family_properties[i].queueFlags&VK_QUEUE_GRAPHICS_BIT){
 	       vk_queue_create_info.queueFamilyIndex = i;
 	       fprintf(stderr, "Queue family index: %d\n", i);
 	       break;
