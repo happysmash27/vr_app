@@ -391,6 +391,8 @@ typedef struct vk_queue_list {
 } vk_queue_list;
 
 typedef struct vk_device_wrapper {
+     //Required for some functions that get properties, it is easier to include this in the wrapper to pass it to everything
+     VkPhysicalDevice phys_device;
      VkDevice vk_device;
      vk_queue_list vk_queue_list;
 } vk_device_wrapper;
@@ -403,6 +405,8 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      // Return variables
      XrResult xr_result;
      VkResult vk_result;
+
+     vk_device_wrapper_ptr->phys_device = *vk_phys_device_ptr;
      
      // Function pointers
      PFN_xrCreateVulkanDeviceKHR xrCreateVulkanDeviceKHR = NULL;
@@ -908,21 +912,136 @@ int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
      return exit_status;
 }
 
-int render_colour_pattern_projection_vk(XrCompositionLayerProjectionView *projection_view_ptr,
-					XrSwapchainImageVulkanKHR *swapchain_img_ptr){
-     //Let's just try software rendering, lol.
-     //No, doesn't work because image is an opaque handle, not an array
-     /*uint32_t x, y;
-     uint32_t width = projection_view_ptr->subImage.imageRect.extent.width;
-     uint32_t height = projection_view_ptr->subImage.imageRect.extent.height;
+int set_vk_memory_type(VkPhysicalDevice vk_phys_device, VkMemoryPropertyFlags needed_properties, uint32_t* memtype){
+     VkPhysicalDeviceMemoryProperties vk_mem_properties;
+     vkGetPhysicalDeviceMemoryProperties(vk_phys_device, &vk_mem_properties);
+     for (int i=0; i<vk_mem_properties.memoryTypeCount; i++){
+	  //Which heap we use isn't that important, since this is just a test function
+	  //But if we use it later, we should probably pay attention to heapIndex
+	  if ((vk_mem_properties.memoryTypes[i].propertyFlags & needed_properties) == needed_properties){
+	       *memtype = i;
+	       fprintf(stderr, "Using memory type index %u\n", i);
+	       return 0;
+	  }
+     }
+     fprintf(stderr, "Error: Memory type with required properties %u is not available\n", needed_properties);
+     return 1;
+}
+
+typedef struct rgba32 {
+     uint8_t r;
+     uint8_t g;
+     uint8_t b;
+     uint8_t a;
+} rgba32;
+
+typedef struct framebuff_rgba32 {
+     uint32_t width;
+     uint32_t height;
+     rgba32* px;
+} framebuff_rgba32;
+
+int render_colour_pattern_cpu(framebuff_rgba32* image){
+     uint32_t x, y;
+     uint32_t width = image->width;
+     uint32_t height = image->width;
      for (y = 0; y<height; y++){
 	  for (x = 0; x<width; x++){
-	       swapchain_img_ptr->image[(height*width + width)*4] = (uint8_t)((x/(width-1))*255);
-	       swapchain_img_ptr->image[(height*width + width)*4+1] = (uint8_t)((y/(height-1))*255);
-	       swapchain_img_ptr->image[(height*width + width)*4+2] = 0.2*255;
-	       swapchain_img_ptr->image[(height*width + width)*4+3] = 1*255;
+	       image->px[height*width + width].r = (uint8_t)((x/(width-1))*255);
+	       image->px[height*width + width].g = (uint8_t)((y/(height-1))*255);
+	       image->px[height*width + width].b = 0.2*255;
+	       image->px[height*width + width].a = 1*255;
 	  }
-     }*/
+     }
+}
+
+int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *projection_view_ptr,
+					    vk_device_wrapper* vk_device_wrapper_ptr,
+					    XrSwapchainImageVulkanKHR *swapchain_img_ptr){
+     //Return variables
+     XrResult xr_result;
+     VkResult vk_result;
+
+     
+     //Create framebuffer to CPU render into
+     //Create wrapper, define width and height
+     framebuff_rgba32 colour_image = {
+	  .width = projection_view_ptr->subImage.imageRect.extent.width,
+	  .height = projection_view_ptr->subImage.imageRect.extent.height
+     };
+
+     //How large our buffer will need to be
+     uint32_t buffsize = colour_image.width*colour_image.height*sizeof(rgba32);
+
+     //Create buffer
+     VkBufferCreateInfo vk_buffer_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .size = buffsize,
+	  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+	  //VK_SHARING_MODE_CONCURRENT result MAY in lower performance access to the buffer, so, since we do not need concurrent access at the moment, we will use the other supported mode, exclusive
+	  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+	  //If we have concurrent on, these variables will be used
+	  //We don't, but let's set them to allow accessed by all the queue families anyway.
+	  //NOTE: We currently only have one queue. If we add more, maybe change this. 
+	  .queueFamilyIndexCount = vk_device_wrapper_ptr->vk_queue_list.count,
+	  .pQueueFamilyIndices = vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex
+     };
+
+     VkBuffer colour_buffer;
+     vk_result = vkCreateBuffer(vk_device_wrapper_ptr->vk_device, &vk_buffer_create_info, NULL, &colour_buffer);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "allocate image buffer");
+	  return 1;
+     }
+
+     //Assign memory to buffer
+
+     //Memory size requirements may differ from our buffer memory size
+     VkMemoryRequirements vk_memory_requirements;
+     vkGetBufferMemoryRequirements(vk_device_wrapper_ptr->vk_device, colour_buffer, &vk_memory_requirements);
+
+     //Allocate memory to map
+     VkMemoryAllocateInfo mem_allocate_info = {
+	  .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+	  .pNext = NULL,
+	  .allocationSize = buffsize,
+	  //Set this in .memoryTypeIndex in set_vk_memory_type()
+     };
+     if (set_vk_memory_type(vk_device_wrapper_ptr->phys_device,
+			    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+			    &mem_allocate_info.memoryTypeIndex)){
+	  fprintf(stderr, "Error: Could not set Vulkan memory type\n");
+	  return 1;
+     }
+     VkDeviceMemory buffer_memory;
+     vk_result = vkAllocateMemory(vk_device_wrapper_ptr->vk_device, &mem_allocate_info, NULL, &buffer_memory);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "allocate image memory");
+	  return 1;
+     }
+
+     //Bind memory to buffer
+     vk_result = vkBindBufferMemory(vk_device_wrapper_ptr->vk_device, colour_buffer, buffer_memory, 0);
+
+     //Map memory so we can access it
+     vk_result = vkMapMemory(vk_device_wrapper_ptr->vk_device, buffer_memory, 0, vk_memory_requirements.size, 0,
+			     (void **)&colour_image.px);
+
+     //Render our colour pattern
+     render_colour_pattern_cpu(&colour_image);
+
+     //Copy buffer to VkImage
+     
+
+     //Clean up
+     vkUnmapMemory(vk_device_wrapper_ptr->vk_device, buffer_memory);
+
+     vkFreeMemory(vk_device_wrapper_ptr->vk_device, buffer_memory, NULL);
+
+     vkDestroyBuffer(vk_device_wrapper_ptr->vk_device, colour_buffer, NULL);
+     
      return 0;
 }
 
@@ -962,7 +1081,8 @@ int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space
 
 int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 				XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
-				struct time_wrapper *frame_time, xr_swapchains_wrapper *swapchains){
+				struct time_wrapper *frame_time,
+				vk_device_wrapper *vk_device_wrapper_ptr, xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -1034,6 +1154,18 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      //Make our projection views and render using them as input
      XrCompositionLayerProjectionView projection_views[xr_view_count];
      for (uint32_t i=0; i<xr_view_count; i++){
+	  
+	  //We'll wait until later to acquire it, since the next image 
+	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+	  projection_views[i].next = NULL;
+	  projection_views[i].pose = xr_views[i].pose;
+	  projection_views[i].fov = xr_views[i].fov;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
+	  projection_views[i].subImage.imageRect.offset.x = 0;
+	  projection_views[i].subImage.imageRect.offset.y = 0;
+	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
+	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
+	  projection_views[i].subImage.imageArrayIndex = i;
 
 	  //Get indexes of swapchain images to acquire
 	  uint32_t swapchain_img_count;
@@ -1083,7 +1215,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       time_message("Finished waiting for swapchain image");
 
 	       //Do graphics work for this view
-	       render_colour_pattern_projection_vk(&projection_views[i], &swapchain_imgs[i]);
+	       render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, &swapchain_imgs[i]);
 
 	       //Release image
 	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
@@ -1092,18 +1224,6 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 		    swapchains->swapchain[i].static_rendered = 1;
 	       }
 	  }
-	  
-	  //We'll wait until later to acquire it, since the next image 
-	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-	  projection_views[i].next = NULL;
-	  projection_views[i].pose = xr_views[i].pose;
-	  projection_views[i].fov = xr_views[i].fov;
-	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
-	  projection_views[i].subImage.imageRect.offset.x = 0;
-	  projection_views[i].subImage.imageRect.offset.y = 0;
-	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
-	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
-	  projection_views[i].subImage.imageArrayIndex = i;
      }
      //Make our projection layer
      //Put in an array in case we want more sometime later
@@ -1141,7 +1261,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  return 1;
      }
 
-     frame_time_message_from(frame_time, "Submitted frame", "previous frame");
+     //frame_time_message_from(frame_time, "Submitted frame", "previous frame");
 
      return 0;
 }
@@ -1383,8 +1503,8 @@ int main (int argc, char **argv) {
      while (looping) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
-				      &frame_time, &xr_swapchains);
-	  time_message("Rendered frame");
+				      &frame_time, &vk_device_wrapper, &xr_swapchains);
+	  //time_message("Rendered frame");
      }
 
      // Clean up
