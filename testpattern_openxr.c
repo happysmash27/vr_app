@@ -390,11 +390,20 @@ typedef struct vk_queue_list {
      VkQueue *queue;
 } vk_queue_list;
 
+typedef struct vk_command_pool_wrapper {
+     VkCommandPool cmd_pool;
+     uint32_t cmd_buf_count;
+     VkCommandBuffer* cmd_buf;
+} vk_command_pool_wrapper;
+
 typedef struct vk_device_wrapper {
      //Required for some functions that get properties, it is easier to include this in the wrapper to pass it to everything
      VkPhysicalDevice phys_device;
      VkDevice vk_device;
      vk_queue_list vk_queue_list;
+     //We need to know the VkDevice to free these
+     uint32_t vk_command_pool_wrapper_count;
+     vk_command_pool_wrapper* cmd_pool_wrapper;
 } vk_device_wrapper;
 
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
@@ -928,6 +937,99 @@ int set_vk_memory_type(VkPhysicalDevice vk_phys_device, VkMemoryPropertyFlags ne
      return 1;
 }
 
+int create_vk_command_pool(vk_device_wrapper* vk_wdevice, vk_command_pool_wrapper* vk_cmd_pool_wrap){
+
+     //Return variables
+     VkResult vk_result;
+
+     VkCommandPoolCreateInfo vk_command_pool_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .queueFamilyIndex = vk_wdevice->vk_queue_list.queueFamilyIndex[0]
+     };
+     vk_result = vkCreateCommandPool(vk_wdevice->vk_device, &vk_command_pool_create_info, NULL,
+				     &(vk_cmd_pool_wrap->cmd_pool));
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create Vulkan command buffer pool");
+	  return 1;
+     }
+     return 0;
+}
+
+int destroy_vk_device_wrapper_command_pools(vk_device_wrapper *vk_wdevice){
+     for (int i=0; i<vk_wdevice->vk_command_pool_wrapper_count; i++){
+	  vkDestroyCommandPool(vk_wdevice->vk_device, vk_wdevice->cmd_pool_wrapper[i].cmd_pool, NULL);
+	  //Command buffers are automatically freed upon destroying the pool, so there is no need to free them ourselves unless we use malloc or plan to no longer use a command buffer before we destroy its command pool
+     }
+}
+
+void destroy_vk_command_pool(vk_device_wrapper* vk_wdevice, vk_command_pool_wrapper* vk_cmd_pool_wrap){
+     vkDestroyCommandPool(vk_wdevice->vk_device, vk_cmd_pool_wrap->cmd_pool, NULL);
+}
+
+int allocate_vk_command_buffers_gpu(VkDevice vk_device, vk_command_pool_wrapper *cmd_pool_wrap,
+				    uint32_t start_index, uint32_t level, uint32_t buf_count){
+
+     //Return variables
+     VkResult vk_result;
+     
+     VkCommandBufferAllocateInfo vk_cmdbuf_allocate_info = {
+	  .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+	  .pNext = NULL,
+	  .commandPool = cmd_pool_wrap->cmd_pool,
+	  .level = level,
+	  .commandBufferCount = buf_count
+     };
+     vk_result = vkAllocateCommandBuffers(vk_device, &vk_cmdbuf_allocate_info,
+					  &(cmd_pool_wrap->cmd_buf[start_index]));
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "allocate Vulkan command buffers");
+	  return 1;
+     }
+     return 0;
+}
+
+int init_primary_vk_command_buffer(VkCommandBufferUsageFlags flags, VkCommandBuffer cmd_buf){
+     
+     //Return variables
+     VkResult vk_result;
+
+     VkCommandBufferBeginInfo vk_cmd_buf_begin_info = {
+	  .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+	  .pNext = NULL,
+	  .flags = flags,
+	  .pInheritanceInfo = NULL
+     };
+     vk_result = vkBeginCommandBuffer(cmd_buf, &vk_cmd_buf_begin_info);
+
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "begin Vulkan command buffer");
+	  return 1;
+     }
+     return 0;
+}
+
+int submit_reuse_vk_command_buffer(VkQueue queue, VkCommandBuffer cmd_buf){
+     vkEndCommandBuffer(cmd_buf);
+
+     VkSubmitInfo vk_submit_info = {
+	  .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+	  .pNext = NULL,
+	  //TODO: Figure out what a semaphore is
+	  .waitSemaphoreCount = 0,
+	  .pWaitSemaphores = NULL,
+	  .pWaitDstStageMask = NULL,
+	  .commandBufferCount = 1,
+	  .pCommandBuffers = &cmd_buf,
+	  .signalSemaphoreCount = 0,
+	  .pSignalSemaphores = NULL
+     };
+     vkQueueSubmit(queue, 1, &vk_submit_info, VK_NULL_HANDLE);
+
+     vkResetCommandBuffer(cmd_buf, VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
+}
+
 typedef struct rgba32 {
      uint8_t r;
      uint8_t g;
@@ -956,7 +1058,7 @@ int render_colour_pattern_cpu(framebuff_rgba32* image){
 }
 
 int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *projection_view_ptr,
-					    vk_device_wrapper* vk_device_wrapper_ptr,
+					    vk_device_wrapper* vk_wdevice, VkCommandBuffer vk_cmd_buf,
 					    XrSwapchainImageVulkanKHR *swapchain_img_ptr){
      //Return variables
      XrResult xr_result;
@@ -985,12 +1087,12 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	  //If we have concurrent on, these variables will be used
 	  //We don't, but let's set them to allow accessed by all the queue families anyway.
 	  //NOTE: We currently only have one queue. If we add more, maybe change this. 
-	  .queueFamilyIndexCount = vk_device_wrapper_ptr->vk_queue_list.count,
-	  .pQueueFamilyIndices = vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex
+	  .queueFamilyIndexCount = vk_wdevice->vk_queue_list.count,
+	  .pQueueFamilyIndices = vk_wdevice->vk_queue_list.queueFamilyIndex
      };
 
      VkBuffer colour_buffer;
-     vk_result = vkCreateBuffer(vk_device_wrapper_ptr->vk_device, &vk_buffer_create_info, NULL, &colour_buffer);
+     vk_result = vkCreateBuffer(vk_wdevice->vk_device, &vk_buffer_create_info, NULL, &colour_buffer);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "allocate image buffer");
 	  return 1;
@@ -1000,7 +1102,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 
      //Memory size requirements may differ from our buffer memory size
      VkMemoryRequirements vk_memory_requirements;
-     vkGetBufferMemoryRequirements(vk_device_wrapper_ptr->vk_device, colour_buffer, &vk_memory_requirements);
+     vkGetBufferMemoryRequirements(vk_wdevice->vk_device, colour_buffer, &vk_memory_requirements);
 
      //Allocate memory to map
      VkMemoryAllocateInfo mem_allocate_info = {
@@ -1009,38 +1111,67 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	  .allocationSize = buffsize,
 	  //Set this in .memoryTypeIndex in set_vk_memory_type()
      };
-     if (set_vk_memory_type(vk_device_wrapper_ptr->phys_device,
+     if (set_vk_memory_type(vk_wdevice->phys_device,
 			    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 			    &mem_allocate_info.memoryTypeIndex)){
 	  fprintf(stderr, "Error: Could not set Vulkan memory type\n");
 	  return 1;
      }
      VkDeviceMemory buffer_memory;
-     vk_result = vkAllocateMemory(vk_device_wrapper_ptr->vk_device, &mem_allocate_info, NULL, &buffer_memory);
+     vk_result = vkAllocateMemory(vk_wdevice->vk_device, &mem_allocate_info, NULL, &buffer_memory);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "allocate image memory");
 	  return 1;
      }
 
      //Bind memory to buffer
-     vk_result = vkBindBufferMemory(vk_device_wrapper_ptr->vk_device, colour_buffer, buffer_memory, 0);
+     vk_result = vkBindBufferMemory(vk_wdevice->vk_device, colour_buffer, buffer_memory, 0);
 
      //Map memory so we can access it
-     vk_result = vkMapMemory(vk_device_wrapper_ptr->vk_device, buffer_memory, 0, vk_memory_requirements.size, 0,
+     vk_result = vkMapMemory(vk_wdevice->vk_device, buffer_memory, 0, vk_memory_requirements.size, 0,
 			     (void **)&colour_image.px);
 
      //Render our colour pattern
      render_colour_pattern_cpu(&colour_image);
 
-     //Copy buffer to VkImage
-     
+     //Init command buffer
+     init_primary_vk_command_buffer(VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT, vk_cmd_buf);
+
+     //Add copying buffer to VkImage to command buffer
+     VkBufferImageCopy regions_to_copy = {
+	  .bufferOffset = 0,
+	  .bufferRowLength = 0,
+	  .bufferImageHeight = 0,
+	  .imageSubresource = {
+	       .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+	       .mipLevel = 0,
+	       .baseArrayLayer = 0,
+	       .layerCount = 1
+	  },
+	  .imageOffset = {
+	       .x = 0,
+	       .y = 0,
+	       .z = 0
+	  },
+	  .imageExtent = {
+	       .width = colour_image.width,
+	       .height = colour_image.height,
+	       .depth = 1
+	  }
+     };
+     //Can I use VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL? Or was the image not created with VK_IMAGE_LAYOUT_TRANSFER_DST_BIT
+     vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, 0, 1, &regions_to_copy);
+
+     //Submit command buffer
+     submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
+				    vk_cmd_buf);
 
      //Clean up
-     vkUnmapMemory(vk_device_wrapper_ptr->vk_device, buffer_memory);
+     vkUnmapMemory(vk_wdevice->vk_device, buffer_memory);
 
-     vkFreeMemory(vk_device_wrapper_ptr->vk_device, buffer_memory, NULL);
+     vkFreeMemory(vk_wdevice->vk_device, buffer_memory, NULL);
 
-     vkDestroyBuffer(vk_device_wrapper_ptr->vk_device, colour_buffer, NULL);
+     vkDestroyBuffer(vk_wdevice->vk_device, colour_buffer, NULL);
      
      return 0;
 }
@@ -1082,7 +1213,8 @@ int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space
 int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 				XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 				struct time_wrapper *frame_time,
-				vk_device_wrapper *vk_device_wrapper_ptr, xr_swapchains_wrapper *swapchains){
+				vk_device_wrapper *vk_device_wrapper_ptr, VkCommandBuffer vk_cmd_buf,
+				xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -1215,7 +1347,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       time_message("Finished waiting for swapchain image");
 
 	       //Do graphics work for this view
-	       render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, &swapchain_imgs[i]);
+	       render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
+						       &swapchain_imgs[i]);
 
 	       //Release image
 	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
@@ -1303,6 +1436,10 @@ void stop_running(int sig){
      } else {
 	  fprintf(stderr, "Closing everything now! \n");
 	  uint32_t i, count;
+	  for (count = global_closeobjs.vk_device_wrapper_count,
+		    i=0; i<count; i++){
+	       destroy_vk_device_wrapper_command_pools(&global_closeobjs.vk_device_wrapper[i]);
+	  }
 	  for (count = global_closeobjs.xr_swapchains_wrapper_count,
 		    i=0; i<count; i++)
 	  {
@@ -1332,7 +1469,7 @@ void stop_running(int sig){
 		    i=0; i<count; i++){
 	       destroy_openxr_instance(&global_closeobjs.xr_instance[i]);
 	       global_closeobjs.xr_instance_count--;
-	  }
+	  }    
      }
 }
 
@@ -1493,7 +1630,17 @@ int main (int argc, char **argv) {
 	  exit(EXIT_FAILURE);
      }
 
-     // Get queues to render from
+     //Create command pool
+     vk_command_pool_wrapper vk_cmd_pool_wrap;
+     global_closeobjs.vk_device_wrapper[0].cmd_pool_wrapper = &vk_cmd_pool_wrap;
+     global_closeobjs.vk_device_wrapper[0].vk_command_pool_wrapper_count = 1;
+     create_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
+     //Create command buffer for copying the colour pattern
+     VkCommandBuffer vk_cmd_buf_arr[1];
+     vk_cmd_pool_wrap.cmd_buf = vk_cmd_buf_arr;
+     vk_cmd_pool_wrap.cmd_buf_count = 1;
+     allocate_vk_command_buffers_gpu(vk_device_wrapper.vk_device, &vk_cmd_pool_wrap,
+				     0, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1);
      
      struct time_wrapper frame_time;
      frame_time.time_get_failed = 0;
@@ -1503,11 +1650,12 @@ int main (int argc, char **argv) {
      while (looping) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
-				      &frame_time, &vk_device_wrapper, &xr_swapchains);
+				      &frame_time, &vk_device_wrapper, vk_cmd_pool_wrap.cmd_buf[0], &xr_swapchains);
 	  //time_message("Rendered frame");
      }
 
      // Clean up
+     destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      destroy_openxr_swapchains(&xr_swapchains);
      close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
