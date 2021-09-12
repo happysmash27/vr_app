@@ -1,0 +1,12 @@
+#version 460
+
+//Floating-point vec4 vertex positions because our coordinates are between -1 and 1
+layout(location=0) in vec4 in_vertex;
+//Page 24 of GLSLangSpec.4.60.pdf, this is an three-component unsigned integer vector
+layout(location=1) in uvec4 in_vertcol;
+//Linking out to the subsequent stage
+out uvec3 out_vertcol;
+
+void main(){
+     out_vertcol=in_vertcol;
+}

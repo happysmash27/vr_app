@@ -871,7 +871,8 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       // We are only rendering a static test pattern for now, hence the name of the program
 	       // This will be changed when this project is used as a basis for future improvement
 	       .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
-	       .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+	       //.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+	       .usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
 	       .format = selected_format,
 	       //Not sure what this should be, so using 1 for now
 	       //The example uses som GetSupportedSwapchainSampleCount function. Look into that
@@ -1160,7 +1161,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	  }
      };
      //Can I use VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL? Or was the image not created with VK_IMAGE_LAYOUT_TRANSFER_DST_BIT
-     vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, 0, 1, &regions_to_copy);
+     //vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions_to_copy);
 
      //Submit command buffer
      submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
@@ -1174,6 +1175,192 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
      vkDestroyBuffer(vk_wdevice->vk_device, colour_buffer, NULL);
      
      return 0;
+}
+
+typedef struct buffermem {
+     VkBuffer buffer;
+     VkDeviceMemory memory;
+     unsigned is_mapped :1;
+     unsigned :0;
+     void* mapped;
+} buffermem;
+
+int init_mapped_buffermem(VkDevice vk_device,
+			  VkBufferCreateInfo* vk_buffer_create_info, VkMemoryPropertyFlags needed_memory_properties,
+			  buffermem* bufmem){
+     
+     //Return variables
+     XrResult xr_result;
+     VkResult vk_result;
+
+     vk_result = vkCreateBuffer(vk_device, &vk_buffer_create_info, NULL, &bufmem.buffer);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "allocate image buffer");
+	  return 1;
+     }
+
+     //Assign memory to buffer
+
+     //Memory size requirements may differ from our buffer memory size
+     VkMemoryRequirements vk_memory_requirements;
+     vkGetBufferMemoryRequirements(vk_device, bufmem.buffer, &vk_memory_requirements);
+
+     //Allocate memory to map
+     VkMemoryAllocateInfo mem_allocate_info = {
+	  .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+	  .pNext = NULL,
+	  .allocationSize = vk_memory_requirements.size,
+	  //Set this in .memoryTypeIndex in set_vk_memory_type()
+     };
+     if (set_vk_memory_type(phys_device,
+			    needed_memory_properties,
+			    &mem_allocate_info.memoryTypeIndex)){
+	  fprintf(stderr, "Error: Could not set Vulkan memory type\n");
+	  return 1;
+     }
+     VkDeviceMemory buffer_memory;
+     vk_result = vkAllocateMemory(vk_device, &mem_allocate_info, NULL, &bufmem.memory);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "allocate image memory");
+	  return 1;
+     }
+
+     //Bind memory to buffer
+     vk_result = vkBindBufferMemory(vk_device, buffermem.buffer, bufmem.memory, 0);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "bind buffer memory");
+	  return 1;
+     }
+
+     //Map memory so we can access it
+     vk_result = vkMapMemory(vk_device, buffer_memory, 0, vk_memory_requirements.size, 0,
+			     &bufmem.mapped);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "map buffer memory");
+	  return 1;
+     }
+
+     return 0;
+}
+
+void destroy_mapped_buffermem(VkDevice vk_device, buffermem* bufmem) {
+     //Clean up
+     vkUnmapMemory(vk_device, buffer_memory);
+
+     vkFreeMemory(vk_device, buffer_memory, NULL);
+
+     vkDestroyBuffer(vk_device, colour_buffer, NULL);
+}
+
+typedef struct vec4 {
+     float x;
+     float y;
+     float z;
+     float w;
+} vec4;
+
+typedef struct buffermem_vec4 {
+     VkBuffer buffer;
+     VkDeviceMemory memory;
+     unsigned is_mapped :1;
+     unsigned :0;
+     vec4* vec4;
+     //Can safely add on extra variables if this is being interpreted as buffermem
+     //As long as it is not in an array
+     uint32_t vec4_count;
+} buffermem;
+
+typedef struct buffermem_rgba32 {
+     VkBuffer buffer;
+     VkDeviceMemory memory;
+     unsigned is_mapped :1;
+     unsigned :0;
+     rgba32* vertcol;
+     //Can safely add on extra variables if this is being interpreted as buffermem
+     //As long as it is not in an array
+     uint32_t vertcol_count;
+} buffermem;
+
+typedef struct col_verts {
+     //Vertices
+     buffermem_vec4 verts;
+     //Vertex colours
+     buffermem_rgba32 cols;
+} col_verts;
+
+int init_mapped_col_verts(vk_device_wrapper* vk_wdevice,
+		   VkMemoryPropertyFlags needed_memory_properties, uint32_t num_col_verts, col_verts* col_verts){
+     VkBufferCreateInfo vk_buffer_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .size = num_col_verts*sizeof(vec4),
+	  //First our vertex buffer
+	  .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+	  //VK_SHARING_MODE_CONCURRENT result MAY in lower performance access to the buffer, so, since we do not need concurrent access at the moment, we will use the other supported mode, exclusive
+	  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+	  //If we have concurrent on, these variables will be used
+	  //We don't, but let's set them to allow accessed by all the queue families anyway.
+	  //NOTE: We currently only have one queue. If we add more, maybe change this. 
+	  .queueFamilyIndexCount = vk_wdevice->vk_queue_list.count,
+	  .pQueueFamilyIndices = vk_wdevice->vk_queue_list.queueFamilyIndex
+     };
+     if (init_mapped_buffermem(vk_wdevice->vk_device, &vk_buffer_create_info, needed_memory_properties,
+			(buffermem *)&col_verts->verts)){
+	  fprintf(stderr, "Failed to initialise vertices\n");
+	  return 1;
+     }
+     vk_buffer_create_info.size = num_col_verts*sizeof(rgba32);
+     if (init_mapped_buffermem(vk_wdevice->vk_device, &vk_buffer_create_info, needed_memory_properties,
+			(buffermem *)col_verts->cols)){
+	  fprintf(stderr, "Failed to initialise vertex colour\n");
+	  return 1;
+     }
+     return 0;
+}
+
+int create_coltriangle(vk_device_wrapper* vk_wdevice,
+		       col_verts* coltriangle, VkCommandBuffer* vk_cmd_buf){
+
+     // Warning: We are not using VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.
+     // Make sure to run vkFlushMappedMemoryRanges and vkInvalidateMappedMemoryRanges 
+     init_col_verts(vk_wdevice, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 3, coltriangle);
+     
+     vec4* verts = coltriangle.verts.vec4;
+     rgba32* vertcols = coltriangle.cols.vertcol;
+
+     verts[0].x = -0.5;
+     verts[0].y = 0.5;
+     verts[0].z = 0;
+     verts[0].w = 1;
+     vertcols[0].r = 255;
+     vertcols[0].g = 0;
+     vertcols[0].b = 0;
+     vertcols[0].a = 255;
+
+     verts[1].x = 0;
+     verts[1].y = -0.5;
+     verts[1].z = 0;
+     verts[1].w = 1;
+     vertcols[1].r = 0;
+     vertcols[1].g = 255;
+     vertcols[1].b = 0;
+     vertcols[1].a = 255;
+
+     verts[2].x = 0.5;
+     verts[2].y = 0.5;
+     verts[2].z = 0;
+     verts[2].w = 1;
+     vertcols[2].r = 0;
+     vertcols[2].g = 0;
+     vertcols[2].b = 255;
+     vertcols[2].a = 255;
+
+     
+}
+
+int free_bufs_vertices_vertcols(){
+
 }
 
 int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space_view){
@@ -1347,8 +1534,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       time_message("Finished waiting for swapchain image");
 
 	       //Do graphics work for this view
-	       render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
-						       &swapchain_imgs[i]);
+	       /*render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
+		 &swapchain_imgs[i]);*/
 
 	       //Release image
 	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
