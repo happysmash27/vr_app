@@ -400,6 +400,11 @@ typedef struct vk_device_wrapper {
      //Required for some functions that get properties, it is easier to include this in the wrapper to pass it to everything
      VkPhysicalDevice phys_device;
      VkDevice vk_device;
+     //Mutexes and thread locks seem overly complicated just to see if vk_device is initialised
+     //From what I understand, it is fine if all the threads that need vk_device execute at the same time, while when I look up the need for a mutex over a boolean, it seems that the problem only occurs if multiple programs might re-lock it.
+     //But we are not re-locking it. Once it is open, it stays open until the program finishes.
+     //Hopefully we are not making a silly mistake here. 
+     uint8_t vk_device_initialised;
      vk_queue_list vk_queue_list;
      //We need to know the VkDevice to free these
      uint32_t vk_command_pool_wrapper_count;
@@ -505,6 +510,9 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  error_vulkan_message(vk_result, "initialise Vulkan instance");
 	  return 1;
      }
+
+     //Our vk_device itself is initialised
+     vk_device_wrapper_ptr->vk_device_initialised = 1;
 
      // Return queue indexes and retrieve queues
      vk_device_wrapper_ptr->vk_queue_list.count = vk_queue_create_info.queueCount;
@@ -1718,6 +1726,108 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
+void zero_fill_uint32(uint32_t count; uint32_t* uints){
+     for (uint32_t i=0; i<count; i++){
+	  uints[i] = 0;
+     }
+}
+
+typedef struct load_shader_thread {
+     vk_device_wrapper* vk_wdevice_ptr;
+     uint32_t shader_count;
+     char** shader_paths;
+     VkShaderModule* shader_modules;
+}
+
+void *load_shader_thread(void *in_void){
+     
+     //Return variables
+     VkResult vk_result;
+     
+     struct load_shader_thread* in_struct = (struct load_shader_thread*)in_void;
+     uint32_t shader_count = in_struct->shader_count;
+     char** shader_paths = in_struct->shader_paths;
+     
+     FILE* shader_file;
+     long shader_file_size;
+     uint32_t** shader_bufs;
+     size_t shader_buf_sizes[shader_count];
+     for (uint32_t i=0; i<shader_count; i++){
+	  //Reset value of shader_file
+	  //Todo: Is this even needed?
+	  shader_file = NULL;
+	  //Open shader file
+	  shader_file = fopen(shader_paths[i], r);
+	  if (shader_file == NULL){
+	       //TODO: Make this say which file it is reading
+	       perror("Failed to load shader file");
+	       //Cast exit value as pointer
+	       //Because we would lose it if we actually pointed to an exit value on the stack
+	       //Which would be erased as soon as the thread exits
+	       pthread_exit((void *)1);
+	  }
+
+	  //Get size of shader file
+	  fseek(shader_file, 0, SEEK_END);
+	  shader_file_size = ftell(shader_file);
+
+	  //Allocate a buffer for it
+	  //Question: Will this work? Or will the buffer be de-allocated from the stack every iteration of the loop causing the pointer to no longer work?
+	  //Allocate in blocks of uint32
+	  //(shader_file_size%4>0) should hopefully resolve to 1
+	  //Todo: Check that this works as expected.
+	  uint32_t buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
+	  uint32_t shader_buffer[buffer_uint32_count];
+	  //Make sure our buffer is filled with zeros so non nonsense data can get through
+	  //Todo: Is this even necessary? Is SPIR-V always aligned to uint32 anyway and therefore will always use the entire space?
+	  zero_fill_uint32(buffer_uint32_count, shader_buffer);
+	  //Generally, performance probably doesn't matter much in this part of the function, since it is running in the background while we wait for the vk_device to be initialised
+
+	  //Read entire contents of the file
+	  fseek(shader_file, 0, SEEK_SET);
+	  read((void *)shader_file, shader_buffer, shader_file_size);
+
+	  //Write shader buffer size and assign shader buffer to shader_bufs array
+	  shader_buf_sizes[i] = sizeof(shader_buffer);
+	  shader_bufs[i] = shader_buffer;
+     }
+
+     //Prepare structs and variables to create shader modules
+     shader_modules = load_shader_thread.shader_modules;
+     //Don't init codeSize or pCode yet; that is for the second for loop
+     VkShaderModuleCreateInfo shader_module_create_info = {
+	  .stype = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+     };
+
+
+     //In case device is already initialised, don't pause immediately
+     //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until
+     //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
+     vk_device_wrapper* vk_wdevice = load_shader_thread->vk_wdevice;
+     while (!vk_wdevice->vk_device_initialised){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
+     }
+
+     //vk_wdevice is now initialised
+     //We can now initialise our shader modules and exit
+     for (uint32_t i=0; i<shader_count; i++){
+	  shader_module_create_info.codeSize = shader_buf_sizes[i];
+	  shader_module_create_info.pCode = shader_bufs[i];
+	  vk_result = vkCreateShaderModule(vk_wdevice->vk_device, shader_module_create_info, NULL, &shader_modules[i]);
+	  if (vk_result<0){
+	       error_vulkan_message("create shader module %u", i);
+	       pthread_exit((void*)1);
+	  }
+     }
+
+     pthread_exit((void*)0);
+}
+
 struct openxr_prepare {
      XrInstance *xr_instance;
      XrSystemId xr_system_id;
@@ -1788,7 +1898,7 @@ void stop_running(int sig){
 		    i=0; i<count; i++){
 	       destroy_openxr_instance(&global_closeobjs.xr_instance[i]);
 	       global_closeobjs.xr_instance_count--;
-	  }    
+	  }
      }
 }
 
@@ -1808,6 +1918,10 @@ int main (int argc, char **argv) {
      //global_engine_name = ENGINE_NAME;
      //global_engine_version = ENGINE_VERSION;
 
+     //This goes at the beginning so we can run our function which waits for it to be initialised immediately
+     vk_device_wrapper vk_device_wrapper;
+     vk_device_wrapper.vk_device_initialised = 0;
+
      // We use our device layers twice
      // In case we encounter an older Vulkan version that has seperate instance and device layers
      const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
@@ -1823,6 +1937,7 @@ int main (int argc, char **argv) {
      global_closeobjs.xr_instance = &xr_instance;
      global_closeobjs.xr_instance_count = 1;
      //Also initialise our signal handling right before creating the first object that needs to be freed
+     //TODO: Change to sigaction to be more portable
      signal(SIGINT, stop_running);
      signal(SIGTERM, stop_running);
      if(init_openxr_instance(&xr_instance)){
@@ -1862,7 +1977,6 @@ int main (int argc, char **argv) {
 	  time_message("Vulkan physical device selected");
      }
 
-     vk_device_wrapper vk_device_wrapper;
      global_closeobjs.vk_device_wrapper = &vk_device_wrapper;
      global_closeobjs.vk_device_wrapper_count = 1;
      if (create_vulkan_device(&xr_instance, &xr_system_id,
