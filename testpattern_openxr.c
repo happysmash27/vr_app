@@ -1727,7 +1727,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 }
 
 void zero_fill_uint32(unsigned long count; uint32_t* uints){
-     for (uint32_t i=0; i<count; i++){
+     for (unsigned long i=0; i<count; i++){
 	  uints[i] = 0;
      }
 }
