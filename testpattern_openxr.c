@@ -1726,8 +1726,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
-void zero_fill_uint32(unsigned long count; uint32_t* uints){
-     for (unsigned long i=0; i<count; i++){
+void zero_fill_uint32(size_t count; uint32_t* uints){
+     for (size_t i=0; i<count; i++){
 	  uints[i] = 0;
      }
 } 
@@ -1773,10 +1773,10 @@ void *load_shader_thread(void *in_void){
 
 	  //Allocate a buffer for it
 	  //On the heap, so that even with a massive shader file we do not get a stack overflow
-	  //Allocate in blocks of uint32
+	  //Allocate in blocks of uint32 
 	  //(shader_file_size%4>0) should hopefully resolve to 1
 	  //Todo: Check that this works as expected.
-	  unsigned long buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
+	  size_t buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
 	  shader_buf_sizes[i] = buffer_uint32_count*sizeof(uint32_t);
 	  shader_bufs[i] = malloc(shader_buf_sizes[i]);
 	  //Make sure our buffer is initialised with zeros so that no nonsense data can get through
