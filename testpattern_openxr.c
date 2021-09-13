@@ -1726,7 +1726,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
-void zero_fill_uint32(uint32_t count; uint32_t* uints){
+void zero_fill_uint32(unsigned long count; uint32_t* uints){
      for (uint32_t i=0; i<count; i++){
 	  uints[i] = 0;
      }
@@ -1772,15 +1772,16 @@ void *load_shader_thread(void *in_void){
 	  shader_file_size = ftell(shader_file);
 
 	  //Allocate a buffer for it
-	  //Question: Will this work? Or will the buffer be de-allocated from the stack every iteration of the loop causing the pointer to no longer work?
+	  //On the heap, so that even with a massive shader file we do not get a stack overflow
 	  //Allocate in blocks of uint32
 	  //(shader_file_size%4>0) should hopefully resolve to 1
 	  //Todo: Check that this works as expected.
-	  uint32_t buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
-	  uint32_t shader_buffer[buffer_uint32_count];
-	  //Make sure our buffer is filled with zeros so non nonsense data can get through
+	  unsigned long buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
+	  shader_buf_sizes[i] = buffer_uint32_count*sizeof(uint32_t);
+	  shader_bufs[i] = malloc(shader_buf_sizes[i]);
+	  //Make sure our buffer is initialised with zeros so that no nonsense data can get through
 	  //Todo: Is this even necessary? Is SPIR-V always aligned to uint32 anyway and therefore will always use the entire space?
-	  zero_fill_uint32(buffer_uint32_count, shader_buffer);
+	  zero_fill_uint32(buffer_uint32_count, shader_bufs[i]);
 	  //Generally, performance probably doesn't matter much in this part of the function, since it is running in the background while we wait for the vk_device to be initialised
 
 	  //Read entire contents of the file
@@ -1788,7 +1789,6 @@ void *load_shader_thread(void *in_void){
 	  read((void *)shader_file, shader_buffer, shader_file_size);
 
 	  //Write shader buffer size and assign shader buffer to shader_bufs array
-	  shader_buf_sizes[i] = sizeof(shader_buffer);
 	  shader_bufs[i] = shader_buffer;
      }
 
@@ -1803,7 +1803,7 @@ void *load_shader_thread(void *in_void){
 
 
      //In case device is already initialised, don't pause immediately
-     //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until
+     //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
      //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
      vk_device_wrapper* vk_wdevice = load_shader_thread->vk_wdevice;
      while (!vk_wdevice->vk_device_initialised){
@@ -1819,6 +1819,7 @@ void *load_shader_thread(void *in_void){
 	  shader_module_create_info.codeSize = shader_buf_sizes[i];
 	  shader_module_create_info.pCode = shader_bufs[i];
 	  vk_result = vkCreateShaderModule(vk_wdevice->vk_device, shader_module_create_info, NULL, &shader_modules[i]);
+	  free(shader_bufs[i]);
 	  if (vk_result<0){
 	       error_vulkan_message("create shader module %u", i);
 	       pthread_exit((void*)1);
