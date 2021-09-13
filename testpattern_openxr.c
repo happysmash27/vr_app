@@ -958,7 +958,7 @@ int create_vk_command_pool(vk_device_wrapper* vk_wdevice, vk_command_pool_wrappe
      return 0;
 }
 
-int destroy_vk_device_wrapper_command_pools(vk_device_wrapper *vk_wdevice){
+void destroy_vk_device_wrapper_command_pools(vk_device_wrapper *vk_wdevice){
      for (int i=0; i<vk_wdevice->vk_command_pool_wrapper_count; i++){
 	  vkDestroyCommandPool(vk_wdevice->vk_device, vk_wdevice->cmd_pool_wrapper[i].cmd_pool, NULL);
 	  //Command buffers are automatically freed upon destroying the pool, so there is no need to free them ourselves unless we use malloc or plan to no longer use a command buffer before we destroy its command pool
@@ -1045,6 +1045,8 @@ int submit_reuse_vk_command_buffer(VkQueue queue, VkCommandBuffer cmd_buf){
 	  error_vulkan_message(vk_result, "reset Vulkan command buffer");
 	  return 1;
      }
+
+     return 0;
 }
 
 typedef struct rgba32 {
@@ -1060,7 +1062,7 @@ typedef struct framebuff_rgba32 {
      rgba32* px;
 } framebuff_rgba32;
 
-int render_colour_pattern_cpu(framebuff_rgba32* image){
+void render_colour_pattern_cpu(framebuff_rgba32* image){
      uint32_t x, y;
      uint32_t width = image->width;
      uint32_t height = image->width;
@@ -1078,7 +1080,6 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 					    vk_device_wrapper* vk_wdevice, VkCommandBuffer vk_cmd_buf,
 					    XrSwapchainImageVulkanKHR *swapchain_img_ptr){
      //Return variables
-     XrResult xr_result;
      VkResult vk_result;
 
      
@@ -1177,7 +1178,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	  }
      };
      //Can I use VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL? Or was the image not created with VK_IMAGE_LAYOUT_TRANSFER_DST_BIT
-     //vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions_to_copy);
+     vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions_to_copy);
 
      //Submit command buffer
      submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
@@ -1204,7 +1205,6 @@ int init_buffermem(vk_device_wrapper* vk_wdevice,
 		   buffermem* bufmem){
      
      //Return variables
-     XrResult xr_result;
      VkResult vk_result;
 
      vk_result = vkCreateBuffer(vk_wdevice->vk_device, vk_buffer_create_info, NULL, &(bufmem->buffer));
@@ -1232,7 +1232,6 @@ int init_buffermem(vk_device_wrapper* vk_wdevice,
 	  fprintf(stderr, "Error: Could not set Vulkan memory type\n");
 	  return 1;
      }
-     VkDeviceMemory buffer_memory;
      vk_result = vkAllocateMemory(vk_wdevice->vk_device, &mem_allocate_info, NULL, &(bufmem->memory));
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "allocate image memory");
@@ -1245,6 +1244,8 @@ int init_buffermem(vk_device_wrapper* vk_wdevice,
 	  error_vulkan_message(vk_result, "bind buffer memory");
 	  return 1;
      }
+
+     return 0;
 }
 
 void destroy_buffermem(vk_device_wrapper* vk_wdevice, buffermem* bufmem){
@@ -1266,14 +1267,13 @@ int init_buffermem_mapped(vk_device_wrapper* vk_wdevice,
 			  buffermem_mapped* bufmem){
      
      //Return variables
-     XrResult xr_result;
      VkResult vk_result;
 
      //Initialise buffermem
      init_buffermem(vk_wdevice, vk_buffer_create_info, needed_memory_properties, (buffermem *) bufmem);
 
      //Map memory so we can access it
-     vk_result = vkMapMemory(vk_wdevice->vk_device, bufmem->memory, 0, vk_memory_requirements.size, 0,
+     vk_result = vkMapMemory(vk_wdevice->vk_device, bufmem->memory, 0, VK_WHOLE_SIZE, 0,
 			     &(bufmem->mapped));
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "map buffer memory");
@@ -1285,7 +1285,7 @@ int init_buffermem_mapped(vk_device_wrapper* vk_wdevice,
 
 void destroy_buffermem_mapped(vk_device_wrapper* vk_wdevice, buffermem_mapped* bufmem) {
      //Unmap memory
-     vkUnmapMemory(vk_wdevice->vk_device, bufmem);
+     vkUnmapMemory(vk_wdevice->vk_device, bufmem->memory);
      //Free everything else
      destroy_buffermem(vk_wdevice, (buffermem *)bufmem);
 }
@@ -1354,13 +1354,13 @@ int init_col_verts_mapped(vk_device_wrapper* vk_wdevice,
 	  .queueFamilyIndexCount = vk_wdevice->vk_queue_list.count,
 	  .pQueueFamilyIndices = vk_wdevice->vk_queue_list.queueFamilyIndex
      };
-     if (init_buffermem_mapped(vk_wdevice->vk_device, &vk_buffer_create_info, needed_memory_properties,
+     if (init_buffermem_mapped(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
 			       (buffermem_mapped *)&col_verts->verts)){
 	  fprintf(stderr, "Failed to initialise vertices\n");
 	  return 1;
      }
      vk_buffer_create_info.size = num_col_verts*sizeof(rgba32);
-     if (init_buffermem_mapped(vk_wdevice->vk_device, &vk_buffer_create_info, needed_memory_properties,
+     if (init_buffermem_mapped(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
 			       (buffermem_mapped *)&col_verts->cols)){
 	  fprintf(stderr, "Failed to initialise vertex colour\n");
 	  return 1;
@@ -1386,13 +1386,13 @@ int init_col_verts_device(vk_device_wrapper* vk_wdevice,
 	  .queueFamilyIndexCount = vk_wdevice->vk_queue_list.count,
 	  .pQueueFamilyIndices = vk_wdevice->vk_queue_list.queueFamilyIndex
      };
-     if (init_buffermem_device(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
+     if (init_buffermem(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
 			       &col_verts->verts)){
 	  fprintf(stderr, "Failed to initialise vertices\n");
 	  return 1;
      }
      vk_buffer_create_info.size = num_col_verts*sizeof(rgba32);
-     if (init_buffermem_device(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
+     if (init_buffermem(vk_wdevice, &vk_buffer_create_info, needed_memory_properties,
 			       &col_verts->cols)){
 	  fprintf(stderr, "Failed to initialise vertex colour\n");
 	  return 1;
@@ -1401,11 +1401,11 @@ int init_col_verts_device(vk_device_wrapper* vk_wdevice,
      return 0;
 }
 
-int free_col_verts_mapped(vk_device_wrapper* vk_wdevice, col_verts_mapped* col_verts){
+void free_col_verts_mapped(vk_device_wrapper* vk_wdevice, col_verts_mapped* col_verts){
      destroy_buffermem_mapped(vk_wdevice, (buffermem_mapped*) &col_verts->verts);
      destroy_buffermem_mapped(vk_wdevice, (buffermem_mapped*) &col_verts->cols);
 }
-int free_col_verts_device(vk_device_wrapper* vk_wdevice, col_verts_device* col_verts){
+void free_col_verts_device(vk_device_wrapper* vk_wdevice, col_verts_device* col_verts){
      destroy_buffermem(vk_wdevice, &col_verts->verts);
      destroy_buffermem(vk_wdevice, &col_verts->cols);
 }
@@ -1418,8 +1418,8 @@ int create_coltriangle_mapped(vk_device_wrapper* vk_wdevice,
 	  return 1;
      }
      
-     vec4* verts = coltriangle.verts.vec4;
-     rgba32* vertcols = coltriangle.cols.vertcol;
+     vec4* verts = coltriangle->verts.vec4;
+     rgba32* vertcols = coltriangle->cols.vertcol;
 
      verts[0].x = -0.5;
      verts[0].y = 0.5;
@@ -1447,9 +1447,11 @@ int create_coltriangle_mapped(vk_device_wrapper* vk_wdevice,
      vertcols[2].g = 0;
      vertcols[2].b = 255;
      vertcols[2].a = 255;
+
+     return 0;
 }
 
-int copy_col_verts_mapped_to_device(vk_device_wrapper* vk_wdevice, VkCommandBuffer* vk_cmd_buf,
+int copy_col_verts_mapped_to_device(vk_device_wrapper* vk_wdevice, VkCommandBuffer vk_cmd_buf,
 				    uint32_t num_col_verts,
 				    col_verts_mapped* mapped_colverts,
 				    col_verts_device* device_colverts){
@@ -1462,19 +1464,21 @@ int copy_col_verts_mapped_to_device(vk_device_wrapper* vk_wdevice, VkCommandBuff
 
      //TODO? Link size with rest of code so it is consistent if it changes? 
      copyregion.size = num_col_verts*sizeof(vec4);
-     vkCmdCopyBuffer(*vk_cmd_buf, mapped_colverts->verts.buffer, device_colverts->verts.buffer, 1, &copyregion);
+     vkCmdCopyBuffer(vk_cmd_buf, mapped_colverts->verts.buffer, device_colverts->verts.buffer, 1, &copyregion);
 
      copyregion.size = num_col_verts*sizeof(rgba32);
-     vkCmdCopyBuffer(*vk_cmd_buf, mapped_colverts->cols.buffer, device_colverts->cols.buffer, 1, &copyregion);
+     vkCmdCopyBuffer(vk_cmd_buf, mapped_colverts->cols.buffer, device_colverts->cols.buffer, 1, &copyregion);
 
      //Submit and reuse command buffer
      if (submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
 					vk_cmd_buf)){
 	  return 1;
      }
+
+     return 0;
 }
 
-int create_coltriangle(vk_device_wrapper* vk_wdevice, VkCommandBuffer* vk_cmd_buf, col_verts_device* coltriangle){
+int create_coltriangle(vk_device_wrapper* vk_wdevice, VkCommandBuffer vk_cmd_buf, col_verts_device* coltriangle){
      col_verts_mapped coltriangle_init;
      if (create_coltriangle_mapped(vk_wdevice, &coltriangle_init)){
 	  return 1;
@@ -1487,6 +1491,8 @@ int create_coltriangle(vk_device_wrapper* vk_wdevice, VkCommandBuffer* vk_cmd_bu
      if (copy_col_verts_mapped_to_device(vk_wdevice, vk_cmd_buf, 3, &coltriangle_init, coltriangle)){
 	  return 1;
      }
+
+     return 0;
 }
 
 int get_reference_space_view(XrSession *xr_session_ptr, XrSpace *reference_space_view){

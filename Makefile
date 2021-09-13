@@ -3,7 +3,7 @@ LDFLAGS = -lpthread -lopenxr_loader -lvulkan
 all: shaders testpattern_openxr
 
 testpattern_openxr: testpattern_openxr.c
-	gcc testpattern_openxr.c $(LDFLAGS) -o testpattern_openxr
+	gcc testpattern_openxr.c $(LDFLAGS) -Wall -o testpattern_openxr
 
 shaders: col_vert_shader
 
