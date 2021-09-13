@@ -1730,14 +1730,14 @@ void zero_fill_uint32(unsigned long count; uint32_t* uints){
      for (unsigned long i=0; i<count; i++){
 	  uints[i] = 0;
      }
-}
+} 
 
-typedef struct load_shader_thread {
+struct load_shader_thread {
      vk_device_wrapper* vk_wdevice_ptr;
      uint32_t shader_count;
      char** shader_paths;
      VkShaderModule* shader_modules;
-}
+};
 
 void *load_shader_thread(void *in_void){
      
@@ -1793,7 +1793,7 @@ void *load_shader_thread(void *in_void){
      }
 
      //Prepare structs and variables to create shader modules
-     shader_modules = load_shader_thread.shader_modules;
+     shader_modules = in_struct->shader_modules;
      //Don't init codeSize or pCode yet; that is for the second for loop
      VkShaderModuleCreateInfo shader_module_create_info = {
 	  .stype = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -1805,7 +1805,7 @@ void *load_shader_thread(void *in_void){
      //In case device is already initialised, don't pause immediately
      //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
      //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
-     vk_device_wrapper* vk_wdevice = load_shader_thread->vk_wdevice;
+     vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice;
      while (!vk_wdevice->vk_device_initialised){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
