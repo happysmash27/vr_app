@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <time.h>
 #include <vulkan/vulkan.h>
@@ -23,6 +26,22 @@ static char *global_program_name;
 //static int global_engine_version;
 
 int looping = 0;
+
+//Note: This structure and function will only work properly when waiting threads are created and re-launched from the same thread.
+//This is designed to be used from our main thread to launch multiple threads waiting for the same variables to be initialised
+typedef struct wait_threads {
+     uint32_t count;
+     pthread_t *threads;
+} wait_threads;
+int resume_wait_threads(wait_threads* wait_threads_ptr){
+     for (uint32_t i=0; i<wait_threads_ptr->count; i++){
+	  if (pthread_kill(wait_threads_ptr->threads[i], SIGCONT)){
+	       fprintf(stderr, "Error: Could not resume all wait_threads.\n");
+	       return 1;
+	  }
+     }
+     return 0;
+}
 
 //Global timing so we can get our run time in other functions and threads
 struct timespec start_time;
@@ -1751,17 +1770,15 @@ void *load_shader_thread(void *in_void){
      uint32_t shader_count = in_struct->shader_count;
      char** shader_paths = in_struct->shader_paths;
      
-     FILE* shader_file;
-     long shader_file_size;
-     uint32_t** shader_bufs;
+     int shader_file_fd;
+     off_t shader_file_end;
+     uint32_t* shader_bufs[shader_count];
      size_t shader_buf_sizes[shader_count];
      for (uint32_t i=0; i<shader_count; i++){
-	  //Reset value of shader_file
-	  //Todo: Is this even needed?
-	  shader_file = NULL;
 	  //Open shader file
-	  shader_file = fopen(shader_paths[i], r);
-	  if (shader_file == NULL){
+	  //Todo: Should I use O_DIRECT for this? 
+	  shader_file_fd = open(shader_paths[i], O_RDONLY);
+	  if (shader_file_fd<0){
 	       //TODO: Make this say which file it is reading
 	       perror("Failed to load shader file");
 	       //Cast exit value as pointer
@@ -1771,15 +1788,18 @@ void *load_shader_thread(void *in_void){
 	  }
 
 	  //Get size of shader file
-	  fseek(shader_file, 0, SEEK_END);
-	  shader_file_size = ftell(shader_file);
+	  shader_file_end = lseek(shader_file_fd, 0, SEEK_END);
+	  if (shader_file_end<0){
+	       perror("Failed to seek end of shader file");
+	       pthread_exit((void *)1);
+	  }
 
 	  //Allocate a buffer for it
 	  //On the heap, so that even with a massive shader file we do not get a stack overflow
 	  //Allocate in blocks of uint32 
 	  //(shader_file_size%4>0) should hopefully resolve to 1
 	  //Todo: Check that this works as expected.
-	  size_t buffer_uint32_count = shader_file_size/4+((shader_file_size%4)>0);
+	  size_t buffer_uint32_count = shader_file_end/4+((shader_file_end%4)>0);
 	  shader_buf_sizes[i] = buffer_uint32_count*sizeof(uint32_t);
 	  shader_bufs[i] = malloc(shader_buf_sizes[i]);
 	  //Make sure our buffer is initialised with zeros so that no nonsense data can get through
@@ -1788,17 +1808,20 @@ void *load_shader_thread(void *in_void){
 	  //Generally, performance probably doesn't matter much in this part of the function, since it is running in the background while we wait for the vk_device to be initialised
 
 	  //Read entire contents of the file
-	  fseek(shader_file, 0, SEEK_SET);
-	  read((void *)shader_file, shader_buffer, shader_file_size);
-
-	  //Close file
-	  if (fclose(shader_file)){
-	       perror("Could not close shader file");
-	       return 1;
+	  if (lseek(shader_file_fd, 0, SEEK_SET)<0){
+	       perror("Failed to seek start of shader file");
+	       pthread_exit((void *)1);
+	  }
+	  if(read(shader_file_fd, shader_bufs[i], shader_file_end)){
+	       perror("Failed to read shader file");
+	       pthread_exit((void *)1);
 	  }
 
-	  //Assign shader buffer to shader_bufs array
-	  shader_bufs[i] = shader_buffer;
+	  //Close file
+	  if (close(shader_file_fd)){
+	       perror("Could not close shader file");
+	       pthread_exit((void *)1);
+	  }
      }
      time_message("Loaded shader files");
 
@@ -1806,7 +1829,7 @@ void *load_shader_thread(void *in_void){
      VkShaderModule* shader_modules = in_struct->shader_modules;
      //Don't init codeSize or pCode yet; that is for the second for loop
      VkShaderModuleCreateInfo shader_module_create_info = {
-	  .stype = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	  .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0
      };
@@ -1815,7 +1838,7 @@ void *load_shader_thread(void *in_void){
      //In case device is already initialised, don't pause immediately
      //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
      //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
-     vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice;
+     vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice_ptr;
      while (!vk_wdevice->vk_device_initialised){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
@@ -1828,31 +1851,16 @@ void *load_shader_thread(void *in_void){
      for (uint32_t i=0; i<shader_count; i++){
 	  shader_module_create_info.codeSize = shader_buf_sizes[i];
 	  shader_module_create_info.pCode = shader_bufs[i];
-	  vk_result = vkCreateShaderModule(vk_wdevice->vk_device, shader_module_create_info, NULL, &shader_modules[i]);
+	  vk_result = vkCreateShaderModule(vk_wdevice->vk_device, &shader_module_create_info, NULL, &shader_modules[i]);
 	  free(shader_bufs[i]);
 	  if (vk_result<0){
-	       error_vulkan_message("create shader module %u", i);
+	       error_vulkan_message(vk_result, "create shader module %u", i);
 	       pthread_exit((void*)1);
 	  }
      }
      time_message("Loaded shaders");
 
      pthread_exit((void*)0);
-}
-
-//Note: This structure and function will only work properly when waiting threads are created and re-launched from the same thread.
-//This is designed to be used from our main thread to launch multiple threads waiting for the same variables to be initialised
-typedef struct wait_threads {
-     uint32_t count;
-     pthread_t *threads;
-} wait_threads;
-int resume_wait_threads(wait_threads* wait_threads_ptr){
-     for (uint32_t i=0; i<wait_threads_ptr->count; i++){
-	  if (pthread_kill(wait_threads_ptr->threads[i], SIGCONT)){
-	       fprintf(stderr, "Error: Could not resume all wait_threads.\n");
-	       return 1;
-	  }
-     }
 }
 
 //Wrap load_shader_thread() so we don't have an extra struct load_shader_thread taking up space in our stack for the entire lifetime of the program
@@ -1882,7 +1890,9 @@ int start_load_shaders(vk_device_wrapper* vk_wdevice_ptr,
      return_value = pthread_create(&(wait_threads->threads[wait_thread_index]), NULL, &load_shader_thread, (void *)&load_shader_struct);
      if (return_value){
 	  fprintf(stderr, "Error: Unable to create thread due to error %d", return_value);
+	  return 1;
      }
+     return 0;
 }
 
 struct openxr_prepare {
