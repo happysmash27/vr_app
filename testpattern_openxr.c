@@ -414,6 +414,7 @@ typedef struct vk_device_wrapper {
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
 			 struct vk_layers *vk_layers_ptr,
+			 wait_threads* device_wait_threads,
 			 vk_device_wrapper *vk_device_wrapper_ptr){
 
      // Return variables
@@ -513,6 +514,8 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 
      //Our vk_device itself is initialised
      vk_device_wrapper_ptr->vk_device_initialised = 1;
+     //Restart all threads waiting on it
+     resume_wait_threads(device_wait_threads);
 
      // Return queue indexes and retrieve queues
      vk_device_wrapper_ptr->vk_queue_list.count = vk_queue_create_info.queueCount;
@@ -1726,7 +1729,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
-void zero_fill_uint32(size_t count; uint32_t* uints){
+void zero_fill_uint32(size_t count, uint32_t* uints){
      for (size_t i=0; i<count; i++){
 	  uints[i] = 0;
      }
@@ -1799,7 +1802,7 @@ void *load_shader_thread(void *in_void){
      }
 
      //Prepare structs and variables to create shader modules
-     shader_modules = in_struct->shader_modules;
+     VkShaderModule* shader_modules = in_struct->shader_modules;
      //Don't init codeSize or pCode yet; that is for the second for loop
      VkShaderModuleCreateInfo shader_module_create_info = {
 	  .stype = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -1837,16 +1840,46 @@ void *load_shader_thread(void *in_void){
 
 //Note: This structure and function will only work properly when waiting threads are created and re-launched from the same thread.
 //This is designed to be used from our main thread to launch multiple threads waiting for the same variables to be initialised
-typedef struct waiting_threads {
+typedef struct wait_threads {
      uint32_t count;
      pthread_t *threads;
-} waiting_threads;
-int resume_waiting_threads(waiting_threads* waiting_threads_ptr){
-     for (uint32_t i=0; i<waiting_threads_ptr->count; i++){
-	  if (pthread_kill(waiting_threads_ptr->threads[i], SIGCONT)){
-	       fprintf(stderr, "Error: Could not resume all waiting threads.\n");
+} wait_threads;
+int resume_wait_threads(wait_threads* wait_threads_ptr){
+     for (uint32_t i=0; i<wait_threads_ptr->count; i++){
+	  if (pthread_kill(wait_threads_ptr->threads[i], SIGCONT)){
+	       fprintf(stderr, "Error: Could not resume all wait_threads.\n");
 	       return 1;
 	  }
+     }
+}
+
+//Wrap load_shader_thread() so we don't have an extra struct load_shader_thread taking up space in our stack for the entire lifetime of the program
+//Was initially going to have it take a dynamic number of arguments for shaders with va_list,
+//But apparently this does not support getting the number of arguments from only the va_list itself
+//I have devided to just statically define the shaders for now
+//We are currently loading: 2.
+//So that should be the size of shader_module_array
+//wait_threads->threads should also be initialised to an array where wait_thread_index is in
+int start_load_shaders(vk_device_wrapper* vk_wdevice_ptr,
+		       wait_threads* wait_threads, uint32_t wait_thread_index,
+		       VkShaderModule* shader_module_array){
+     int return_value;
+     
+     char* shader_path_col_vert_vert = "col_vert_vert.spv";
+     char* shader_path_col_vert_frag = "col_vert_frag.spv";
+     uint32_t shader_count = 2;
+     char* vk_shader_path_array[shader_count];
+     vk_shader_path_array[0] = shader_path_col_vert_vert;
+     vk_shader_path_array[1] = shader_path_col_vert_frag;
+     struct load_shader_thread load_shader_struct = {
+	  .vk_wdevice_ptr = vk_wdevice_ptr,
+	  .shader_count = shader_count,
+	  .shader_paths = vk_shader_path_array,
+	  .shader_modules = shader_module_array
+     };
+     return_value = pthread_create(&(wait_threads->threads[wait_thread_index]), NULL, &load_shader_thread, (void *)&load_shader_struct);
+     if (return_value){
+	  fprintf(stderr, "Error: Unable to create thread due to error %d", return_value);
      }
 }
 
@@ -1944,6 +1977,17 @@ int main (int argc, char **argv) {
      vk_device_wrapper vk_device_wrapper;
      vk_device_wrapper.vk_device_initialised = 0;
 
+     //Start threads to load resources
+     pthread_t load_shader_pthread;
+     wait_threads device_wait_threads = {
+	  .count = 1,
+	  .threads = &load_shader_pthread
+     };
+     VkShaderModule shader_module_arr[2];
+     start_load_shaders(&vk_device_wrapper,
+			&device_wait_threads, 0,
+			shader_module_arr);
+
      // We use our device layers twice
      // In case we encounter an older Vulkan version that has seperate instance and device layers
      const char* validation_layer_name = "VK_LAYER_KHRONOS_validation";
@@ -2002,8 +2046,8 @@ int main (int argc, char **argv) {
      global_closeobjs.vk_device_wrapper = &vk_device_wrapper;
      global_closeobjs.vk_device_wrapper_count = 1;
      if (create_vulkan_device(&xr_instance, &xr_system_id,
-			      &vk_instance,  &vk_phys_device,
-			      &vk_layers, &vk_device_wrapper)){
+			      &vk_instance,  &vk_phys_device, &vk_layers,
+			      &device_wait_threads, &vk_device_wrapper)){
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
 	  exit(EXIT_FAILURE);
