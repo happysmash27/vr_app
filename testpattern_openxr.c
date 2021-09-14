@@ -1800,6 +1800,7 @@ void *load_shader_thread(void *in_void){
 	  //Assign shader buffer to shader_bufs array
 	  shader_bufs[i] = shader_buffer;
      }
+     time_message("Loaded shader files");
 
      //Prepare structs and variables to create shader modules
      VkShaderModule* shader_modules = in_struct->shader_modules;
@@ -1834,6 +1835,7 @@ void *load_shader_thread(void *in_void){
 	       pthread_exit((void*)1);
 	  }
      }
+     time_message("Loaded shaders");
 
      pthread_exit((void*)0);
 }
