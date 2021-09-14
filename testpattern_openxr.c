@@ -1788,7 +1788,13 @@ void *load_shader_thread(void *in_void){
 	  fseek(shader_file, 0, SEEK_SET);
 	  read((void *)shader_file, shader_buffer, shader_file_size);
 
-	  //Write shader buffer size and assign shader buffer to shader_bufs array
+	  //Close file
+	  if (fclose(shader_file)){
+	       perror("Could not close shader file");
+	       return 1;
+	  }
+
+	  //Assign shader buffer to shader_bufs array
 	  shader_bufs[i] = shader_buffer;
      }
 
@@ -1827,6 +1833,21 @@ void *load_shader_thread(void *in_void){
      }
 
      pthread_exit((void*)0);
+}
+
+//Note: This structure and function will only work properly when waiting threads are created and re-launched from the same thread.
+//This is designed to be used from our main thread to launch multiple threads waiting for the same variables to be initialised
+typedef struct waiting_threads {
+     uint32_t count;
+     pthread_t *threads;
+} waiting_threads;
+int resume_waiting_threads(waiting_threads* waiting_threads_ptr){
+     for (uint32_t i=0; i<waiting_threads_ptr->count; i++){
+	  if (pthread_kill(waiting_threads_ptr->threads[i], SIGCONT)){
+	       fprintf(stderr, "Error: Could not resume all waiting threads.\n");
+	       return 1;
+	  }
+     }
 }
 
 struct openxr_prepare {
