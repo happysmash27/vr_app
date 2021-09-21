@@ -1515,12 +1515,16 @@ int create_coltriangle(vk_device_wrapper* vk_wdevice, VkCommandBuffer vk_cmd_buf
      }
 
      if (init_col_verts_device(vk_wdevice, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 3, coltriangle)){
+	  free_col_verts_mapped(vk_wdevice, coltriangle_init);
 	  return 1;
      }
 
      if (copy_col_verts_mapped_to_device(vk_wdevice, vk_cmd_buf, 3, &coltriangle_init, coltriangle)){
+	  free_col_verts_mapped(vk_wdevice, coltriangle_init);
 	  return 1;
      }
+
+     free_col_verts_mapped(vk_wdevice, coltriangle_init)
 
      return 0;
 }
@@ -1754,22 +1758,36 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
      }
 } 
 
-struct load_shader_thread {
+struct create_graphics_pipeline_thread {
      vk_device_wrapper* vk_wdevice_ptr;
-     uint32_t shader_count;
+     VkPipeline* vk_graphics_pipeline;
+     /*uint32_t shader_count;
      char** shader_paths;
-     VkShaderModule* shader_modules;
+     VkShaderModule* shader_modules;*/
 };
 
-void *load_shader_thread(void *in_void){
+void *create_graphics_pipeline_thread(void *in_void){
      
      //Return variables
+     XrResult xr_result;
      VkResult vk_result;
      
-     struct load_shader_thread* in_struct = (struct load_shader_thread*)in_void;
-     uint32_t shader_count = in_struct->shader_count;
-     char** shader_paths = in_struct->shader_paths;
+     struct create_graphics_pipeline_thread* in_struct = (struct load_shader_thread*)in_void;
+
      
+     //Stage 1: Load shader files
+
+     //Which files we load
+     char* shader_path_col_vert_vert = "col_vert_vert.spv";
+     uint32_t vertex_shader_index = 0;
+     char* shader_path_col_vert_frag = "col_vert_frag.spv";
+     uint32_t fragment_shader_index = 1;
+     uint32_t shader_count = 2;
+     char* vk_shader_paths[shader_count];
+     vk_shader_paths[vertex_shader_index] = shader_path_col_vert_vert;
+     vk_shader_paths[fragment_shader_index] = shader_path_col_vert_frag;
+
+     //Variables (Todo: Make this comment better)
      int shader_file_fd;
      off_t shader_file_end;
      uint32_t* shader_bufs[shader_count];
@@ -1846,8 +1864,10 @@ void *load_shader_thread(void *in_void){
 	  }
      }
 
-     //vk_wdevice is now initialised
-     //We can now initialise our shader modules and exit
+     //our vk_device is now initialised
+     //We can now initialise everything depending on a vk_device
+
+     //Create shader modules
      for (uint32_t i=0; i<shader_count; i++){
 	  shader_module_create_info.codeSize = shader_buf_sizes[i];
 	  shader_module_create_info.pCode = shader_bufs[i];
@@ -1858,36 +1878,198 @@ void *load_shader_thread(void *in_void){
 	       pthread_exit((void*)1);
 	  }
      }
-     time_message("Loaded shaders");
+     time_message("Created shader modules");
+
+     //Create shader stages
+     //(This is not in the previous for loop in case we want multiple stages using the same module)
+     char* entrypointname_main = "main";
+     VkPipeLineShaderStageCreateInfo shader_stages[shader_count];
+     //Initial variables that are the same for all our stages
+     //Could move some of these out later as we have more custom stages
+     for (uint32_t i=0; i<shader_count; i++){
+	  shader_stages[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+	  shader_stages[i].pNext = NULL;
+	  shader_stages[i].flags = 0;
+	  //Basically the name of the "function", called an "entrypoint" in Vulkan terminology, that we are calling when we call the shader
+	  //It can be used to have multiple shaders in a single module
+	  shader_stages[i].pName = entrypointname_main;
+	  //This can be NULL, so we will leave it at that until it is needed to write the program more quickly
+	  shader_stages[i].pSpecializationInfo = NULL;
+     }
+     //Initialise col_vert vertex shader stage
+     shader_stages[vertex_shader_index].stage = VK_SHADER_STAGE_VERTEX_BIT;
+     shader_stages[vertex_shader_index].module = shader_bufs[vertex_shader_index];
+     //Initialise col_vert fragment shader stage
+     shader_stages[fragment_shader_index].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+     shader_stages[fragment_shader_index].module = shader_bufs[fragment_shader_index];
+
+
+     
+     //Initialise VkPipelineVertexInputStateCreateInfo
+     //This is where we initialise how our vertex pipeline connects to our input buffers
+     uint32_t vertex_input_state_count;
+     //Todo: Apparently there is no reason for this to be an array; it is passed as a single pointer, rather than a pointer plus count
+     //Only realised this after getting to VkPipelineInputAssemblyStateCreateInfo
+     VkPipelineVertexInputStateCreateInfo vertex_input_states[1];
+     for (uint32_t i=0; i<vertex_input_state_count; i++){
+	  vertex_input_states[i].sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	  vertex_input_states[i].pNext = NULL;
+	  vertex_input_states[i].flags = 0;
+     }
+     
+     uint32_t col_vert_input_state_index = 0;
+     uint32_t col_vert_input_binding_count = 2;
+     uint32_t col_vert_input_attribute_count = 2;
+     
+     //Create vertex binding descriptions
+     vertex_input_states[col_vert_input_state_index].vertexBindingDescriptionCount = col_vert_input_binding_count;
+     VkVertexInputBindingDescription col_vert_input_bindings[col_vert_input_binding_count];
+     col_vert_input_bindings[0].binding = 0;
+     col_vert_input_bindings[0].stride = sizeof(vec4);
+     col_vert_input_bindings[0].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+     col_vert_input_bindings[1].binding = 1;
+     col_vert_input_bindings[1].stride = sizeof(rgba32);
+     col_vert_input_bindings[1].inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+     vertex_input_states[col_vert_input_state_index].pVertexBindingDescriptions = col_vert_input_bindings;
+
+     //Create vertex attribute descriptions
+     vertex_input_states[col_vert_input_state_index].vertexAttributeDescriptionCount = col_vert_input_attribute_count;
+     VkVertexInputAttributeDescription col_vert_input_attributes[col_vert_input_attribute_count];
+     col_vert_input_attributes[0].location = 0;
+     col_vert_input_attributes[0].binding = 0;
+     col_vert_input_attributes[0].format = VK_FORMAT_R32G32B32A32_SFLOAT;
+     col_vert_input_attributes[0].offset = 0;
+     col_vert_input_attributes[1].location = 1;
+     col_vert_input_attributes[1].binding = 1;
+     col_vert_input_attributes[1].format = VK_FORMAT_R8G8B8A8_UINT;
+     col_vert_input_attributes[1].offset = 0;
+     vertex_input_states[col_vert_input_state_index].pVertexAttributeDescriptions = col_vert_input_attributes;
+
+
+
+     //Initialise VkPipelineInputAssemblyStateCreateInfo
+     VkPipelineInputAssemblyStateCreateInfo input_assembly_state_info = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+	  //Todo: When we actually are loading in geometry, make _possibly_ this VK_TRUE? 
+	  //Todo: We can use the thing... as specified in https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VkPipelineInputAssemblyStateCreateInfo.html, the command vkCmdDrawIndexed will probably be useful to save PCI-E bandwidth
+	  .primitiveRestartEnable = VK_FALSE
+     };
+
+
+     //We are not using tesallation, so VkPipelineTessellationStageCreateInfo can be ignored?
+
+
+     //Create VkPipelineRasterizationStateCreateInfo
+     VkPipelineRasterizationStateCreateInfo rasterization_state_info = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  //Useful for cases like shadow maps
+	  //Not necessary for our simple test render
+	  .depthClampEnable = VK_FALSE,
+	  //Disables passing geometry to the rasterizer
+	  //We want it passed to the rasterizer, so will not enable this disabling
+	  .rasterizerDiscardEnable = VK_FALSE,
+	  //Basically let's us draw normally, wireframe, or even just the individual points that make up the poly! 
+	  .polygonMode = VK_POLYGON_MODE_FILL,
+	  //Ooh, cool! We can do backface-culling, OR front-face culling too!
+	  //See https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VkCullModeFlagBits.html
+	  //I've been wondering how I might change the value of something based on the depth to its back face
+	  //I guess this is how!
+	  //Anyways, this is a test render with only one triangle that will always be in view, so don't cull
+	  .cullMode = VK_CULL_MODE_NONE,
+	  //Basically decides how we decide what a "front" or "back" face is.
+	  //https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VkFrontFace.html
+	  //We are going clockwise for our test triangle so I guess we will set it as VK_FRONT_FACE_CLOCKWISE
+	  .frontFace = VK_FRONT_FACE_CLOCKWISE,
+	  //We are not using any of these yet
+	  //It is for depth sampling but we are only testing colours
+	  .depthBiasEnable = VK_FALSE,
+	  //Adds, we would want it to stay the same if it used it
+	  .depthBiasConstantFactor = 0,
+	  //Not sure exactly what this is or what determines if it is maximum or minimum, but it's some kind of max or min, so let's just keep 0
+	  .depthBiasClamp = 0,
+	  //Scaler? Let's just scale it by 1
+	  .depthBiasSlopeFactor = 1,
+	  //Useful for rendering lines, but we are not rendering any lines yet
+	  //Making lines wider than 1 reguires enabling the wideLines GPU feature: https://vulkan-tutorial.com/Drawing_a_triangle/Graphics_pipeline_basics/Fixed_functions
+	  .lineWidth = 0
+     };
+
+
+     //Create VkPipelineMultisampleStateCreateInfo
+     VkPipelineMultisampleStateCreateInfo multisample_state_info = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+	  .sampleShadingEnable = VK_FALSE,
+	  .minSampleShading = 1,
+	  .pSampleMask = NULL,
+	  .alphaToCoverageEnable = VK_FALSE,
+	  .alphaToOneEnable = VK_FALSE
+     };
+
+     //VkPipelineDepthStencilStateCreateInfo pDepthStencilState is "ignored if the pipeline has rasterization disabled or if the subpass of the render pass the pipeline is created against does not use a depth/stencil attachment." -- (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VkGraphicsPipelineCreateInfo.html). Since we do not use a depth/stencil attachment yet, we can ignore this
+
+     VkPipelineColorBlendStateCreateInfo color_blend_state = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .logicOpEnable = VK_TRUE,
+	  .logicOp = VK_LOGIC_OP_CLEAR,
+	  attachmentCount = 
+
+
+     
+	  
+
+
+     //Wait for, that swapchains are initialised.
+     //The following is out of order in terms of the struct, but in order in terms of when we can initialise it
+     
+
+     //Initialise VkPipelineViewportStateCreateInfo
+     VkPipelineViewPortStateCreateInfo viewport_state_info = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+	  //SHORT-TERM TODO: FINISH THIS BEFORE THIS FUNCTION IS RUN
+     }
+
+
+     //Initialise VkPipeline
+     
+     //Free shaders ("A shader module **can** be destroyed while pipelines created using its shaders are still in use." -- https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/vkDestroyShaderModule.html)
+     for (uint32_t i=0; i<shader_count; i++){
+	  //Do not need to check return value as this returns void
+	  vkDestroyShaderModule(vk_wdevice->vk_device, &shader_modules[i], NULL);
+     }
 
      pthread_exit((void*)0);
 }
 
-//Wrap load_shader_thread() so we don't have an extra struct load_shader_thread taking up space in our stack for the entire lifetime of the program
-//Was initially going to have it take a dynamic number of arguments for shaders with va_list,
-//But apparently this does not support getting the number of arguments from only the va_list itself
-//I have devided to just statically define the shaders for now
-//We are currently loading: 2.
+//Wrap create_graphics_pipeline_thread() so we don't have an extra struct create_graphics_pipeline_thread taking up space in our stack for the entire lifetime of the program
+//We are currently loading 2 shaders.
 //So that should be the size of shader_module_array
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
-int start_load_shaders(vk_device_wrapper* vk_wdevice_ptr,
-		       wait_threads* wait_threads, uint32_t wait_thread_index,
-		       VkShaderModule* shader_module_array){
+int start_create_graphics_pipeline(vk_device_wrapper* vk_wdevice_ptr,
+				   wait_threads* wait_threads, uint32_t wait_thread_index,
+				   VkShaderModule* shader_module_array){
      int return_value;
-     
-     char* shader_path_col_vert_vert = "col_vert_vert.spv";
-     char* shader_path_col_vert_frag = "col_vert_frag.spv";
-     uint32_t shader_count = 2;
-     char* vk_shader_path_array[shader_count];
-     vk_shader_path_array[0] = shader_path_col_vert_vert;
-     vk_shader_path_array[1] = shader_path_col_vert_frag;
-     struct load_shader_thread load_shader_struct = {
+
+     struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .vk_wdevice_ptr = vk_wdevice_ptr,
-	  .shader_count = shader_count,
+	  /*.shader_count = shader_count,
 	  .shader_paths = vk_shader_path_array,
-	  .shader_modules = shader_module_array
+	  .shader_modules = shader_module_array*/
      };
-     return_value = pthread_create(&(wait_threads->threads[wait_thread_index]), NULL, &load_shader_thread, (void *)&load_shader_struct);
+     return_value = pthread_create(&(wait_threads->threads[wait_thread_index]), NULL,
+				   &create_graphics_pipeline_thread,
+				   (void *)&create_graphics_pipeline_struct);
      if (return_value){
 	  fprintf(stderr, "Error: Unable to create thread due to error %d", return_value);
 	  return 1;
@@ -1968,6 +2150,15 @@ void stop_running(int sig){
 	  }
      }
 }
+
+//TODO: Thread structure
+//Main thread: Launches other threads, then does main logic
+//Thread 1: Initialises everything
+//Thread 2: Initialises things that can be done in parallel, like shaders
+//Thread 3: Renderer
+
+//TODO: ENABLE MULTIVIEW EXTENSION!!!
+//Probably very useful for VR as it was intended for it!
 
 int main (int argc, char **argv) {
      // Timing
@@ -2146,7 +2337,7 @@ int main (int argc, char **argv) {
      global_closeobjs.vk_device_wrapper[0].cmd_pool_wrapper = &vk_cmd_pool_wrap;
      global_closeobjs.vk_device_wrapper[0].vk_command_pool_wrapper_count = 1;
      create_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
-     //Create command buffer for copying the colour pattern
+     //Create main command buffer
      VkCommandBuffer vk_cmd_buf_arr[1];
      vk_cmd_pool_wrap.cmd_buf = vk_cmd_buf_arr;
      vk_cmd_pool_wrap.cmd_buf_count = 1;
