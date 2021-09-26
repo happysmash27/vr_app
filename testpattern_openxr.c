@@ -831,8 +831,8 @@ typedef struct xr_swapchains_wrapper {
 } xr_swapchains_wrapper;
 
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				    XrViewConfigurationType xr_vct,
-				    xr_swapchains_wrapper *swapchains){
+				 XrViewConfigurationType xr_vct, uint32_t view_count,
+				 xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -840,11 +840,9 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
      struct xr_vcv_set xr_vcvs;
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct, 0, &xr_vcvs.count, NULL);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get view configuration view count");
-	  return 1;
-     }
+     //TODO: Inefficient to keep this struct?
+     //Just use the separate variables?
+     xr_vcvs.count = view_count;
      XrViewConfigurationView vcv_array[xr_vcvs.count];
      xr_vcvs.vcvs = vcv_array;
      xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
@@ -1761,6 +1759,8 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
 struct create_graphics_pipeline_thread {
      vk_device_wrapper* vk_wdevice_ptr;
      VkPipeline* vk_graphics_pipeline;
+     char* view_count_initialised;
+     uint32_t* view_count;
      /*uint32_t shader_count;
      char** shader_paths;
      VkShaderModule* shader_modules;*/
@@ -2015,18 +2015,63 @@ void *create_graphics_pipeline_thread(void *in_void){
 
      //VkPipelineDepthStencilStateCreateInfo pDepthStencilState is "ignored if the pipeline has rasterization disabled or if the subpass of the render pass the pipeline is created against does not use a depth/stencil attachment." -- (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/VkGraphicsPipelineCreateInfo.html). Since we do not use a depth/stencil attachment yet, we can ignore this
 
+     VkPipelineColorBlendAttachmentState color_blend_attachment = {
+	  .blendEnable = VK_FALSE,
+	  //Don't need these as it's VK_FALSE, so just placeholder
+	  .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+	  .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+	  .colorBlendOp = VK_BLEND_OP_ADD,
+	  .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+	  .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+	  .alphaBlendOp = VK_BLEND_OP_ADD,
+	  //We do need this though
+	  .colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT
+     };
+
+     //Wait for view_count
+     char* view_count_initialised = in_struct->view_count_initialised;
+     uint32_t* view_count = in_struct->view_count;
+     while (!*view_count_initialised){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
+     }
+
+     VkPipelineColorBlendAttachmentState attachments_array[view_count];
+     for (uint32_t i=0; i<view_count; i++){
+	  //Just assign? Maybe the compiler is smart and will optimise better than me
+	  //Todo: Check if memcpy is faster
+	  attachments_array[i] = color_blend_attachment;
+     }
+
+     float blend_constants[4];
+     for (char i=0; i<4; i++){
+	  blend_constants[i] = 1;
+     }
+     
      VkPipelineColorBlendStateCreateInfo color_blend_state = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
 	  .logicOpEnable = VK_TRUE,
 	  .logicOp = VK_LOGIC_OP_CLEAR,
-	  attachmentCount = 
+	  .attachmentCount = view_count,
+	  .pAttachments = attachments_array,
+	  .blendConstants = blend_constants
+     };
 
-
-     
-	  
-
+     //VkPipeLineDynamicStateCreateInfo
+     VkPipelineDynamicStateCreateInfo dynamic_state = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  //We can change our resolution dynamically here!
+	  //Let's just try multiview first, though
+	  .dynamicStateCount = 0,
+	  //Warning: If things break, make it a pointer to nowhere instead
+	  .pDynamicStates = NULL
+     }
 
      //Wait for, that swapchains are initialised.
      //The following is out of order in terms of the struct, but in order in terms of when we can initialise it
@@ -2057,17 +2102,21 @@ void *create_graphics_pipeline_thread(void *in_void){
 //So that should be the size of shader_module_array
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
 int start_create_graphics_pipeline(vk_device_wrapper* vk_wdevice_ptr,
-				   wait_threads* wait_threads, uint32_t wait_thread_index,
-				   VkShaderModule* shader_module_array){
+				   pthread_t* thread_ptr,
+				   char* view_count_initialised_ptr, uint32_t* view_count_ptr,
+				   VkPipeline* vk_graphics_pipeline_ptr){
      int return_value;
 
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .vk_wdevice_ptr = vk_wdevice_ptr,
+	  .vk_graphics_pipeline = vk_graphics_pipeline_ptr,
+	  .view_count_initialised = view_count_initialised_ptr,
+	  .view_count = view_count_ptr,
 	  /*.shader_count = shader_count,
 	  .shader_paths = vk_shader_path_array,
 	  .shader_modules = shader_module_array*/
      };
-     return_value = pthread_create(&(wait_threads->threads[wait_thread_index]), NULL,
+     return_value = pthread_create(thread_ptr, NULL,
 				   &create_graphics_pipeline_thread,
 				   (void *)&create_graphics_pipeline_struct);
      if (return_value){
@@ -2182,14 +2231,24 @@ int main (int argc, char **argv) {
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
+     uint32_t view_count;
+     char view_count_initialised = 0;
+     VkPipeline vk_graphics_pipeline;
+     start_load_shaders(&vk_device_wrapper,
+			&load_shader_pthread,
+			&view_count_initialised, &view_count
+			&vk_graphics_pipeline);
+     //Put them in structs
+     //Maybe doing this right after initialisation saves a tiny fraction of time? 
      wait_threads device_wait_threads = {
 	  .count = 1,
 	  .threads = &load_shader_pthread
      };
-     VkShaderModule shader_module_arr[2];
-     start_load_shaders(&vk_device_wrapper,
-			&device_wait_threads, 0,
-			shader_module_arr);
+     //Todo: Move this way down to right before view count is initialised
+     wait_threads view_count_wait_threads = {
+	  .count = 1,
+	  .threads = &load_shader_pthread
+     }
 
      // We use our device layers twice
      // In case we encounter an older Vulkan version that has seperate instance and device layers
@@ -2273,6 +2332,15 @@ int main (int argc, char **argv) {
      } else {
 	  time_message("OpenXR view configuration type set");
      }
+
+     //Get number of views
+     xr_result = xrEnumerateViewConfigurationViews(xr_instance, xr_system, xr_vct, 0, &view_count, NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration view count");
+	  return 1;
+     }
+     view_count_initialised = 1;
+     resume_wait_threads(view_count_wait_threads);
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
      XrSession xr_session;
@@ -2303,7 +2371,7 @@ int main (int argc, char **argv) {
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, &xr_swapchains);
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, view_count, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
