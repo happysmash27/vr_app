@@ -620,6 +620,13 @@ int destroy_openxr_session(XrSession *xr_session_ptr){
      return 0;
 }
 
+typedef struct view_configuration_info {
+     unsigned char initialised;
+     XrViewConfigurationType xr_vct;
+     uint32_t view_count;
+     XrViewConfigurationView *vcvs;
+} view_configuration_info;
+
 int begin_openxr_session(XrSession *xr_session_ptr, XrViewConfigurationType xr_vct){
 
      // Return variables
@@ -775,6 +782,7 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
 	  for (uint32_t j=0; j<available_formats->count; j++){
 	       if (available_formats->formats[j] == format_list->formats[i]){
 		    fprintf(stdout, "Choosing format: %ld\n", available_formats->formats[j]);
+		    //Remember: Only set this once it is finished. This variable is also used as a check for if it is set. 
 		    *return_format = available_formats->formats[j];
 		    return 0;
 	       }
@@ -783,6 +791,27 @@ int select_openxr_format(struct xr_formats *available_formats, struct xr_formats
 
      fprintf(stderr, "Error: No requested formats are available\n");
      return 1;
+}
+
+int predef_select_openxr_format(XrSession* xr_session_ptr, int64_t* selected_format){
+     //Retrieve formats, a function shared between both swapchains
+     // Inside this function instead of seperate to allocate array in right capacity without using heap
+     struct xr_formats available_formats;
+     xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &(available_formats.count), NULL);
+     int64_t format_arr[available_formats.count];
+     available_formats.formats = format_arr;
+     xrEnumerateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
+				 available_formats.formats);
+     // Run function to select format
+     int64_t needed_format = VK_FORMAT_R8G8B8A8_SRGB;
+     struct xr_formats request_formats = {
+	  .count = 1,
+	  .formats = &needed_format
+     };
+     if (select_openxr_format(&available_formats, &request_formats, selected_format)){
+	  fprintf(stderr, "Could not find compatible image format\n");
+	  return 1;
+     }
 }
 
 /*int select_openxr_format_vk(struct xr_formats *available_formats, struct xr_formats *format_list, int64_t *return_format){
@@ -831,7 +860,7 @@ typedef struct xr_swapchains_wrapper {
 } xr_swapchains_wrapper;
 
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				 XrViewConfigurationType xr_vct, uint32_t view_count,
+				 XrViewConfigurationType xr_vct, uint32_t view_count, int64_t img_format,
 				 xr_swapchains_wrapper *swapchains){
      
      // Return variables
@@ -839,42 +868,9 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
-     struct xr_vcv_set xr_vcvs;
-     //TODO: Inefficient to keep this struct?
-     //Just use the separate variables?
-     xr_vcvs.count = view_count;
-     XrViewConfigurationView vcv_array[xr_vcvs.count];
-     xr_vcvs.vcvs = vcv_array;
-     xr_result = xrEnumerateViewConfigurationViews(*xr_instance_ptr, *xr_system_id, xr_vct,
-						   xr_vcvs.count, &xr_vcvs.count,
-						   xr_vcvs.vcvs);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get view configuration views");
-	  return 1;
-     }
-     time_message("Retrieved view configuration views");
+     //CHANGED CODE HERE
 
-     //Retrieve formats, a function shared between both swapchains
-     // Inside this function instead of seperate to allocate array in right capacity without using heap
-     struct xr_formats available_formats;
-     xrEnumerateSwapchainFormats(*xr_session_ptr, 0, &(available_formats.count), NULL);
-     int64_t format_arr[available_formats.count];
-     available_formats.formats = format_arr;
-     xrEnumerateSwapchainFormats(*xr_session_ptr, available_formats.count, &(available_formats.count),
-				 available_formats.formats);
-     // Run function to select format
-     int64_t needed_format = VK_FORMAT_R8G8B8A8_SRGB;
-     struct xr_formats request_formats = {
-	  .count = 1,
-	  .formats = &needed_format
-     };
-     int64_t selected_format;
-     if (select_openxr_format(&available_formats, &request_formats, &selected_format)){
-	  fprintf(stderr, "Could not initialise OpenXR swapchain due to error in requesting format\n");
-	  return 1;
-     }
-
-     time_message("Selected graphics format");
+     
 
      //Allocate structures to wrap our swapchain
      //We can do this on the heap because we have a destroy function that already needs to be ran
@@ -901,7 +897,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
 	       //.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
 	       .usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-	       .format = selected_format,
+	       .format = img_format,
 	       //Not sure what this should be, so using 1 for now
 	       //The example uses som GetSupportedSwapchainSampleCount function. Look into that
 	       .sampleCount = xr_vcvs.vcvs[i].recommendedSwapchainSampleCount,
@@ -1759,8 +1755,8 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
 struct create_graphics_pipeline_thread {
      vk_device_wrapper* vk_wdevice_ptr;
      VkPipeline* vk_graphics_pipeline;
-     char* view_count_initialised;
-     uint32_t* view_count;
+     view_configuration_info* vc_info;
+     int64_t* img_format;
      /*uint32_t shader_count;
      char** shader_paths;
      VkShaderModule* shader_modules;*/
@@ -1852,34 +1848,6 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .flags = 0
      };
 
-
-     //In case device is already initialised, don't pause immediately
-     //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
-     //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
-     vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice_ptr;
-     while (!vk_wdevice->vk_device_initialised){
-	  if(raise(SIGSTOP)){
-	       fprintf(stderr, "Failed to raise signal!\n");
-	       pthread_exit((void*)1);
-	  }
-     }
-
-     //our vk_device is now initialised
-     //We can now initialise everything depending on a vk_device
-
-     //Create shader modules
-     for (uint32_t i=0; i<shader_count; i++){
-	  shader_module_create_info.codeSize = shader_buf_sizes[i];
-	  shader_module_create_info.pCode = shader_bufs[i];
-	  vk_result = vkCreateShaderModule(vk_wdevice->vk_device, &shader_module_create_info, NULL, &shader_modules[i]);
-	  free(shader_bufs[i]);
-	  if (vk_result<0){
-	       error_vulkan_message(vk_result, "create shader module %u", i);
-	       pthread_exit((void*)1);
-	  }
-     }
-     time_message("Created shader modules");
-
      //Create shader stages
      //(This is not in the previous for loop in case we want multiple stages using the same module)
      char* entrypointname_main = "main";
@@ -1910,11 +1878,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      uint32_t vertex_input_state_count;
      //Todo: Apparently there is no reason for this to be an array; it is passed as a single pointer, rather than a pointer plus count
      //Only realised this after getting to VkPipelineInputAssemblyStateCreateInfo
-     VkPipelineVertexInputStateCreateInfo vertex_input_states[1];
+     VkPipelineVertexInputStateCreateInfo vertex_input_state[1];
      for (uint32_t i=0; i<vertex_input_state_count; i++){
-	  vertex_input_states[i].sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-	  vertex_input_states[i].pNext = NULL;
-	  vertex_input_states[i].flags = 0;
+	  vertex_input_state[i].sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+	  vertex_input_state[i].pNext = NULL;
+	  vertex_input_state[i].flags = 0;
      }
      
      uint32_t col_vert_input_state_index = 0;
@@ -1948,7 +1916,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 
 
      //Initialise VkPipelineInputAssemblyStateCreateInfo
-     VkPipelineInputAssemblyStateCreateInfo input_assembly_state_info = {
+     VkPipelineInputAssemblyStateCreateInfo input_assembly_state = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
@@ -1963,7 +1931,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 
 
      //Create VkPipelineRasterizationStateCreateInfo
-     VkPipelineRasterizationStateCreateInfo rasterization_state_info = {
+     VkPipelineRasterizationStateCreateInfo rasterization_state = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
@@ -2001,7 +1969,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 
 
      //Create VkPipelineMultisampleStateCreateInfo
-     VkPipelineMultisampleStateCreateInfo multisample_state_info = {
+     VkPipelineMultisampleStateCreateInfo multisample_state = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
@@ -2028,18 +1996,10 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .colorWriteMask = VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT
      };
 
-     //Wait for view_count
-     char* view_count_initialised = in_struct->view_count_initialised;
-     uint32_t* view_count = in_struct->view_count;
-     while (!*view_count_initialised){
-	  if(raise(SIGSTOP)){
-	       fprintf(stderr, "Failed to raise signal!\n");
-	       pthread_exit((void*)1);
-	  }
-     }
-
-     VkPipelineColorBlendAttachmentState attachments_array[view_count];
-     for (uint32_t i=0; i<view_count; i++){
+     //Not sure if this should be 1 or our number of views. Let's just leave it at 1 for now. 
+     uint32_t attachments_count = 1;
+     VkPipelineColorBlendAttachmentState attachments_array[attachments_count];
+     for (uint32_t i=0; i<attachments_count; i++){
 	  //Just assign? Maybe the compiler is smart and will optimise better than me
 	  //Todo: Check if memcpy is faster
 	  attachments_array[i] = color_blend_attachment;
@@ -2056,7 +2016,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .flags = 0,
 	  .logicOpEnable = VK_TRUE,
 	  .logicOp = VK_LOGIC_OP_CLEAR,
-	  .attachmentCount = view_count,
+	  .attachmentCount = attachments_count,
 	  .pAttachments = attachments_array,
 	  .blendConstants = blend_constants
      };
@@ -2071,22 +2031,205 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .dynamicStateCount = 0,
 	  //Warning: If things break, make it a pointer to nowhere instead
 	  .pDynamicStates = NULL
+     };
+
+     //Wait until we know what our resolutions are
+     //This is out of order in terms of the struct, but in order in terms of when we can initialise it
+     //Wait for view info
+     view_configuration_info* vc_info = in_struct->vc_info;
+     while (!vc_info->initialised){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
      }
-
-     //Wait for, that swapchains are initialised.
-     //The following is out of order in terms of the struct, but in order in terms of when we can initialise it
      
-
      //Initialise VkPipelineViewportStateCreateInfo
-     VkPipelineViewPortStateCreateInfo viewport_state_info = {
+     //IMPORTANT TODO: Enable multiple viewports
+     uint32_t view_count = vc_info->view_count;
+     VkViewPort array_viewports[view_count];
+     VkRect2D array_scissors[view_count];
+     for (uint32_t width = 0, uint32_t height = 0,
+	       uint32_t i=0; i<view_count; i++){
+	  width = vc_info->vcvs[i].recommendedImageRectWidth;
+	  height = vc_info->vcvs[i].recommendedImageRectHeight;
+	  array_viewports[i].x = 0;
+	  array_viewports[i].y = 0;
+	  array_viewports[i].width = width;
+	  array_viewports[i].height = height;
+	  array_viewports[i].minDepth = 0;
+	  array_viewports[i].maxDepth = 1;
+	  array_scissors[i].offset.x = 0;
+	  array_scissors[i].offset.y = 0;
+	  array_scissors[i].extent.width = width;
+	  array_scissors[i].extent.height = height;
+     }
+     VkPipelineViewPortStateCreateInfo viewport_state = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
 	  .pNext = NULL,
-	  .flags = 0
-	  //SHORT-TERM TODO: FINISH THIS BEFORE THIS FUNCTION IS RUN
+	  .flags = 0,
+	  .viewPortCount = view_count,
+	  .pViewPorts = array_viewports,
+	  .scissorCount = view_count,
+	  .pScissors = array_scissors
+     };
+
+     //In case device is already initialised, don't pause immediately
+     //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
+     //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
+     vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice_ptr;
+     while (!vk_wdevice->vk_device_initialised){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
      }
 
+     time_message("Detected Vulkan device wrapper as initialised");
+     
+     //our vk_device is now initialised
+     //We can now initialise everything depending on a vk_device
+     vk_device = vk_wdevice->vk_device;
+
+     //Create shader modules
+     for (uint32_t i=0; i<shader_count; i++){
+	  shader_module_create_info.codeSize = shader_buf_sizes[i];
+	  shader_module_create_info.pCode = shader_bufs[i];
+	  vk_result = vkCreateShaderModule(vk_device, &shader_module_create_info, NULL, &shader_modules[i]);
+	  free(shader_bufs[i]);
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "create shader module %u", i);
+	       pthread_exit((void*)1);
+	  }
+     }
+     time_message("Created shader modules");
+
+     //Create pipeline layout
+     //This is used to specity uniform values
+     VkPipelineLayout pipeline_layout;
+     VkPipelineLayoutCreateInfo pipeline_layout = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  //For now, for our test, we do not have anything we need to initialise here
+	  .setLayoutCount = 0,
+	  .pSetLayouts = NULL,
+	  .pushConstantRangeCount = 0,
+	  .pPushConstantRanges = NULL
+     };
+	  
+     vk_result = vkCreatePipelineLayout(vk_device, &pipeline_layout_createinfo, NULL, &pipeline_layout);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create pipeline layout");
+	  pthread_exit((void*)1);
+     }
+     
+     time_message("Created pipeline layout");
+
+     //Create render pass!
+     VkRenderPass render_pass;
+     //This is where we do multiview
+     //First create VkRenderPassMultiviewCreateInfo
+     //TODO: Use VkRenderPassMultiviewCreateInfoKHR instead if we are on Vulkan 1.0 and need to use it as an extension
+     uint32_t subpass_count = 1;
+     uint32_t view_masks[subpass_count];
+     VkRenderPassMultiviewCreateInfo multiview_createinfo = {
+	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
+	  .pNext = NULL,
+	  //I think this is just the sub-passes within each view?
+	  //So no need for one for each view?
+	  //Reference uses 1, so I will try it
+	  .subpassCount = subpass_count,
+	  //FINISH
+	  .pViewMasks = view_masks,
+	  .dependencyCount = 0,
+	  //There is no OpenXR API to get IPD?!??
+	  .pViewOffsets = ,
+	  .correlationMaskCount = 0,
+	  .pCorrelationMasks = NULL
+     };
+
+     
+     VkAttachmentDescription attachment_descriptions[view_count];
+     
+     int64_t* img_format = in_struct->img_format;
+     while (img_format == VK_FORMAT_UNDEFINED){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
+     }
+
+     for (int i=0; i<view_count; i++){
+	  //TODO: Look up thi sVK_ATTACHMENT_DESCRIPTION_MAY_ALIAS_BIT thing.
+	  attachment_descriptions[i].flags = 0;
+	  attachment_descriptions[i].format = *img_format;
+	  attachment_descriptions[i].samples = VK_SAMPLE_COUNT_1_BIT;
+	  attachment_descriptions[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	  attachment_descriptions[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	  //TODO: Should this be VK_ATTACHMENT_*_OP_DONT_CARE? 
+	  attachment_descriptions[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	  attachment_descriptions[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+	  //Reference hard-codes this
+	  //And I know the image attachment hard-codes this
+	  //So let's use it
+	  //But...
+	  //TODO: Do something other than hard-coding this
+	  attachment_descriptions[i].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	  attachment_descriptions[i].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+     }
+	  
+     
+     //Then create VkRenderPassCreateInfo with it in it!
+     uint32_t subpass_count;
+     VkSubpassDescription subpasses[subpass_count];
+     VkRenderPassCreateInfo render_pass = {
+	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+	  .pNext = &multiview_createinfo,
+	  .flags = 0,
+	  .attachmentCount = 2,
+	  .pAttachments = attachment_descriptions,
+	  .subpassCount = 1,
+	  .pSubPasses = subpasses,
+	  //TODO: Figure out what this does
+	  .dependencyCount = 0,
+	  .pDependencies = NULL
+     };
+     
+     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_pass);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create pipeline layout");
+	  pthread_exit((void*)1);
+     }
+
+     time_message("Created render pass");
 
      //Initialise VkPipeline
+     VkGraphicsPipelineCreateInfo pipeline_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+	  .pNext = NULL,
+	  //Lots of flags here!
+	  //Apparently one of the things we can specify relates to creating sub-pipelines too, which means that that is possible
+	  //For now we will leave it at 0
+	  .flags = 0,
+	  .stageCount = shader_count,
+	  .pStages = shader_modules,
+	  .pVertexInputState = vertex_input_state,
+	  .pInputAssemblyState = &input_assembly_state,
+	  .pTessellationState = NULL,
+	  .pViewPortState = &viewport_state,
+	  .pRasterizationState = &rasterization_state,
+	  .pMultisampleState = &multisample_state,
+	  .pDepthStencilState = NULL,
+	  .pColorBlendState = &color_blend_state,
+	  .pDynamicState = &dynamic_state,
+	  .layout = &pipeline_layout,//Todo
+	  .renderPass = &render_pass,//Todo
+	  //Todo: Should this be 0?
+	  .subpass = 0,
+	  .basePipelineHandle = VK_NULL_HANDLE,
+	  .basePipelineIndex = -1
+     }
      
      //Free shaders ("A shader module **can** be destroyed while pipelines created using its shaders are still in use." -- https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/vkDestroyShaderModule.html)
      for (uint32_t i=0; i<shader_count; i++){
@@ -2103,15 +2246,16 @@ void *create_graphics_pipeline_thread(void *in_void){
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
 int start_create_graphics_pipeline(vk_device_wrapper* vk_wdevice_ptr,
 				   pthread_t* thread_ptr,
-				   char* view_count_initialised_ptr, uint32_t* view_count_ptr,
+				   view_configuration_info* vc_info,
+				   int64_t* selected_format,
 				   VkPipeline* vk_graphics_pipeline_ptr){
      int return_value;
 
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .vk_wdevice_ptr = vk_wdevice_ptr,
 	  .vk_graphics_pipeline = vk_graphics_pipeline_ptr,
-	  .view_count_initialised = view_count_initialised_ptr,
-	  .view_count = view_count_ptr,
+	  .vc_info = vc_info,
+	  .img_format = img_format
 	  /*.shader_count = shader_count,
 	  .shader_paths = vk_shader_path_array,
 	  .shader_modules = shader_module_array*/
@@ -2225,18 +2369,21 @@ int main (int argc, char **argv) {
      //global_engine_name = ENGINE_NAME;
      //global_engine_version = ENGINE_VERSION;
 
-     //This goes at the beginning so we can run our function which waits for it to be initialised immediately
+     //These go at the beginning so we can run our functions which wait for them to be initialised immediately
      vk_device_wrapper vk_device_wrapper;
      vk_device_wrapper.vk_device_initialised = 0;
+     view_configuration_info vc_info;
+     vc_info.initialised = 0;
+     int64_t img_format = VK_FORMAT_UNDEFINED;
+     
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
      uint32_t view_count;
-     char view_count_initialised = 0;
      VkPipeline vk_graphics_pipeline;
      start_load_shaders(&vk_device_wrapper,
 			&load_shader_pthread,
-			&view_count_initialised, &view_count
+			&vc_info, &img_format,
 			&vk_graphics_pipeline);
      //Put them in structs
      //Maybe doing this right after initialisation saves a tiny fraction of time? 
@@ -2245,10 +2392,15 @@ int main (int argc, char **argv) {
 	  .threads = &load_shader_pthread
      };
      //Todo: Move this way down to right before view count is initialised
-     wait_threads view_count_wait_threads = {
+     wait_threads vc_info_wait_threads = {
 	  .count = 1,
 	  .threads = &load_shader_pthread
-     }
+     };
+
+     wait_threads session_format_wait_threads = {
+	  .count = 1,
+	  .threads = &load_shader_pthread
+     };
 
      // We use our device layers twice
      // In case we encounter an older Vulkan version that has seperate instance and device layers
@@ -2282,6 +2434,43 @@ int main (int argc, char **argv) {
      } else {
 	  time_message("Created system info");
      }
+
+
+     //All of this takes less than a millisecond, so I'm guessing it's extremely simple
+     //Maybe even more simple than waking threads
+     //So we are doing this in the main thread instead of doing a complicated system for it
+     
+     //Get view configuration type
+     if (get_openxr_view_configuration_type(&xr_instance, &xr_system_id, &(vc_info.xr_vct))){
+	  fprintf(stderr, "Could not get OpenXR view configuration type.\n");
+	  fprintf(stderr, "Falling back to XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO (%d)", XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
+	  vc_info.xr_vct = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+     } else {
+	  time_message("OpenXR view configuration type set");
+     }
+
+     //Get number of views
+     xr_result = xrEnumerateViewConfigurationViews(xr_instance, xr_system_id, vc_info.xr_vct, 0, &(vc_info.view_count), NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration view count");
+	  return 1;
+     }
+     //Allocate and fill
+     XrViewConfigurationView vcv_array[vc_info.view_count];
+     vc_info.vcvs = vcv_array;
+     xr_result = xrEnumerateViewConfigurationViews(xr_instance, xr_system_id, vc_info.xr_vct,
+						   vc_info.view_count, &(vc_info.view_count),
+						   vc_info.vcvs);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get view configuration views");
+	  return 1;
+     }
+     time_message("Retrieved view configuration views");
+     
+     view_count_initialised = 1;
+     time_message("View configuration info retrieved");
+     resume_wait_threads(vc_info_wait_threads);
+     time_message("Wakened threads waiting for view configuration info");
 
      // Initialise Vulkan
      VkInstance vk_instance;
@@ -2321,26 +2510,7 @@ int main (int argc, char **argv) {
      //"Subsequently a call is made to create buffers into which the application will render one or more views using the appropriate graphics APIs for the platform. "
      //create_openxr_buffers();
      // Except... uh... the swapchains need to be created AFTER the session is made, since they require a session to create them. I think this introduction must be out of order
-
-
-     //Get view configuration type
-     XrViewConfigurationType xr_vct;
-     if (get_openxr_view_configuration_type(&xr_instance, &xr_system_id, &xr_vct)){
-	  fprintf(stderr, "Could not get OpenXR view configuration type.\n");
-	  fprintf(stderr, "Falling back to XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO (%d)", XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO);
-	  xr_vct = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-     } else {
-	  time_message("OpenXR view configuration type set");
-     }
-
-     //Get number of views
-     xr_result = xrEnumerateViewConfigurationViews(xr_instance, xr_system, xr_vct, 0, &view_count, NULL);
-     if (XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "get view configuration view count");
-	  return 1;
-     }
-     view_count_initialised = 1;
-     resume_wait_threads(view_count_wait_threads);
+     
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
      XrSession xr_session;
@@ -2368,10 +2538,26 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR session initiated");
      }
 
+     //Get supported image format
+     if (predef_select_openxr_format(&xr_session, &img_format)){
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("Selected graphics format");
+     }
+
+     resume_wait_threads(session_format_wait_threads);
+     time_message("Wakened threads waiting for view configuration info");
+	  
+
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, view_count, &xr_swapchains);
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, xr_vct, view_count, selected_format, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
