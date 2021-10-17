@@ -151,9 +151,13 @@ int init_openxr_instance(XrInstance *instance_ptr){
 
      //Enable Vulkan
      const char* graphics_api_extension_name = "XR_KHR_vulkan_enable2";
-     //An array of 1! So, just a pointer. Right? 
-     create_info.enabledExtensionNames = &graphics_api_extension_name;
-     create_info.enabledExtensionCount = 1;
+     //Enable XR_KHR_convert_timespec_time
+     const char* convert_timespec_time_extension_name = "XR_KHR_convert_timespec_time";
+     //Array extension names
+     const char* extension_names[] = {graphics_api_extension_name, convert_timespec_time_extension_name};
+     //Link to create_info
+     create_info.enabledExtensionNames = extension_names;
+     create_info.enabledExtensionCount = 2;
 
      //Needs to be set to 0 to avoid being random values
      create_info.enabledApiLayerCount = 0;
@@ -1753,10 +1757,20 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
 } 
 
 struct create_graphics_pipeline_thread {
-     vk_device_wrapper* vk_wdevice_ptr;
-     VkPipeline* vk_graphics_pipeline;
+     //vc_info_wait_threads
+     XrInstance *xr_instance_ptr;
      view_configuration_info* vc_info;
+     //device_wait_threads
+     vk_device_wrapper* vk_wdevice_ptr;
+     //session_format_wait_threads
+     XrSession *xr_session_ptr;
      int64_t* img_format;
+     //Output variables; pthread_join
+     //We initialise reference_space_view from within this thread
+     //Since we won't use it (for rendering) until we join it back with the main thread
+     XrSpace *reference_space_view_ptr;
+     //Main output
+     VkPipeline* vk_graphics_pipeline;
      /*uint32_t shader_count;
      char** shader_paths;
      VkShaderModule* shader_modules;*/
@@ -2043,6 +2057,9 @@ void *create_graphics_pipeline_thread(void *in_void){
 	       pthread_exit((void*)1);
 	  }
      }
+     //Also retrieve xr_instance_ptr
+     //TODO: Rework this to have the same initialisation indicator as vc_info?
+     xr_instance_ptr = in_struct->xr_instance_ptr;
      
      //Initialise VkPipelineViewportStateCreateInfo
      //IMPORTANT TODO: Enable multiple viewports
@@ -2128,6 +2145,49 @@ void *create_graphics_pipeline_thread(void *in_void){
 
      //Create render pass!
      VkRenderPass render_pass;
+
+     //Wait for info we need to initialise multiview (IPD) and attachment_descriptions (img_format)
+     int64_t* img_format = in_struct->img_format;
+     //TODO: DISAMBIGUATE THIS!! Maybe put indicator of initialisation in wait_threads or something?
+     while (*img_format == VK_FORMAT_UNDEFINED){
+	  if(raise(SIGSTOP)){
+	       fprintf(stderr, "Failed to raise signal!\n");
+	       pthread_exit((void*)1);
+	  }
+     }
+     //We should probably use the same indicator for the other thing we are waiting for too,
+     xr_session_ptr = in_struct->xr_session_ptr;
+
+     //Get view offsets
+
+     //First get current time for XrViewLocateInfo of xrLocateViews
+     struct timespec current_time;
+     if (clock_gettime(CLOCK_MONOTONIC, &current_time)){
+	  perror("clock_gettime for xrConvertTimespecTimeToTimeKHR failed");
+	  pthread_exit((void*)1);
+     }
+     XrTime current_xr_time;
+     xr_result = xrConvertTimespecTimeToTimeKHR(*xr_instance_ptr, &current_time, &current_xr_time);
+     time_message("Retrieved current XrTime");
+
+     //Get reference space view
+     reference_space_view_ptr = in_struct->reference_space_view_ptr;
+     if (get_reference_space_view(xr_session_ptr, reference_space_view_ptr)){
+	  fprintf(stderr, "Could not get reference space view");
+	  pthread_exit((void*)1);
+     }
+     time_message("Retrieved reference_space_view");
+
+     //Finally get the view offsets
+     struct XrViewLocateInfo view_locate_info = {
+	  .type = XR_TYPE_VIEW_LOCATE_INFO,
+	  .next = NULL,
+	  .viewConfigurationType = vc_info->xr_vct,
+	  .displayTime = current_xr_time,
+	  .space = *reference_space_view_ptr
+     }
+     
+     
      //This is where we do multiview
      //First create VkRenderPassMultiviewCreateInfo
      //TODO: Use VkRenderPassMultiviewCreateInfoKHR instead if we are on Vulkan 1.0 and need to use it as an extension
@@ -2151,14 +2211,6 @@ void *create_graphics_pipeline_thread(void *in_void){
 
      
      VkAttachmentDescription attachment_descriptions[view_count];
-     
-     int64_t* img_format = in_struct->img_format;
-     while (img_format == VK_FORMAT_UNDEFINED){
-	  if(raise(SIGSTOP)){
-	       fprintf(stderr, "Failed to raise signal!\n");
-	       pthread_exit((void*)1);
-	  }
-     }
 
      for (int i=0; i<view_count; i++){
 	  //TODO: Look up thi sVK_ATTACHMENT_DESCRIPTION_MAY_ALIAS_BIT thing.
@@ -2244,18 +2296,21 @@ void *create_graphics_pipeline_thread(void *in_void){
 //We are currently loading 2 shaders.
 //So that should be the size of shader_module_array
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
-int start_create_graphics_pipeline(vk_device_wrapper* vk_wdevice_ptr,
-				   pthread_t* thread_ptr,
-				   view_configuration_info* vc_info,
-				   int64_t* selected_format,
-				   VkPipeline* vk_graphics_pipeline_ptr){
+int start_create_graphics_pipeline(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, //vc_info_wait_threads
+				   vk_device_wrapper* vk_wdevice_ptr, //device_wait_threads
+				   XrSession *xr_session_ptr, int64_t* img_format, //session_format_wait_threads
+				   XrSpace* reference_space_view_ptr, VkPipeline* vk_graphics_pipeline_ptr, //pthread_join
+				   pthread_t* thread_ptr){
      int return_value;
 
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
-	  .vk_wdevice_ptr = vk_wdevice_ptr,
-	  .vk_graphics_pipeline = vk_graphics_pipeline_ptr,
+	  .xr_instance_ptr = xr_instance_ptr,
 	  .vc_info = vc_info,
-	  .img_format = img_format
+	  .vk_wdevice_ptr = vk_wdevice_ptr,
+	  .xr_session_ptr = xr_session_ptr,
+	  .img_format = img_format,
+	  .reference_space_view_ptr = reference_space_view_ptr,
+	  .vk_graphics_pipeline = vk_graphics_pipeline_ptr
 	  /*.shader_count = shader_count,
 	  .shader_paths = vk_shader_path_array,
 	  .shader_modules = shader_module_array*/
@@ -2370,29 +2425,33 @@ int main (int argc, char **argv) {
      //global_engine_version = ENGINE_VERSION;
 
      //These go at the beginning so we can run our functions which wait for them to be initialised immediately
-     vk_device_wrapper vk_device_wrapper;
-     vk_device_wrapper.vk_device_initialised = 0;
+     XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
      vc_info.initialised = 0;
+     vk_device_wrapper vk_device_wrapper;
+     vk_device_wrapper.vk_device_initialised = 0;
+     XrSession xr_session;
      int64_t img_format = VK_FORMAT_UNDEFINED;
-     
+     //Output variables
+     XrSpace reference_space_view;
+     VkPipeline vk_graphics_pipeline;
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
-     uint32_t view_count;
-     VkPipeline vk_graphics_pipeline;
-     start_load_shaders(&vk_device_wrapper,
-			&load_shader_pthread,
-			&vc_info, &img_format,
-			&vk_graphics_pipeline);
+     start_load_shaders(&xr_instance, &vc_info,//vc_info_wait_threads
+			&vk_device_wrapper,//device_wait_threads
+			&xr_session, &img_format,//session_format_wait_threads
+			&reference_space_view, &vk_graphics_pipeline,//pthread_join
+			&load_shader_pthread);
      //Put them in structs
      //Maybe doing this right after initialisation saves a tiny fraction of time? 
-     wait_threads device_wait_threads = {
+     //Todo: Move this (vc_info_wait_threads way down to right before view count is initialised
+     wait_threads vc_info_wait_threads = {
 	  .count = 1,
 	  .threads = &load_shader_pthread
      };
-     //Todo: Move this way down to right before view count is initialised
-     wait_threads vc_info_wait_threads = {
+     
+     wait_threads device_wait_threads = {
 	  .count = 1,
 	  .threads = &load_shader_pthread
      };
@@ -2413,7 +2472,6 @@ int main (int argc, char **argv) {
      //Initialise OpenXR
      //Quotes from https://www.khronos.org/registry/OpenXR/specs/1.0/html/xrspec.html#_the_programmers_view_of_openxr
      //"A typical OpenXR program begins with a call to create an instance which establishes a connection to a runtime. "
-     XrInstance xr_instance = XR_NULL_HANDLE;
      global_closeobjs.xr_instance = &xr_instance;
      global_closeobjs.xr_instance_count = 1;
      //Also initialise our signal handling right before creating the first object that needs to be freed
@@ -2513,7 +2571,6 @@ int main (int argc, char **argv) {
      
      
      //"Finally calls are made to create a session and begin the application’s XR rendering loop."
-     XrSession xr_session;
      global_closeobjs.xr_session = &xr_session;
      global_closeobjs.xr_session_count = 1;
      if(initialise_openxr_vk_session(&xr_instance, &xr_system_id,
@@ -2572,18 +2629,6 @@ int main (int argc, char **argv) {
 	  exit(EXIT_FAILURE);
      } else {
 	  time_message("OpenXR swapchain initialised");
-     }
-
-     // This runs out of sub-handles if ran every frame
-     XrSpace reference_space_view;
-     if (get_reference_space_view(&xr_session, &reference_space_view)){
-	  destroy_openxr_swapchains(&xr_swapchains);
-	  close_openxr_session(&xr_session);
-	  destroy_openxr_session(&xr_session);
-	  destroy_vulkan_wdevice(&vk_device_wrapper);
-	  destroy_vulkan_instance(&vk_instance);
-	  destroy_openxr_instance(&xr_instance);
-	  exit(EXIT_FAILURE);
      }
 
      //Create command pool
