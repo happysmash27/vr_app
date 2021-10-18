@@ -1754,12 +1754,23 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
      for (size_t i=0; i<count; i++){
 	  uints[i] = 0;
      }
-} 
+}
+
+void calculate_needed_pipelines_multiview(uint32_t view_count, char* should_use_multiview, uint32_t* needed_pipelines){
+     *should_use_multiview = 1;
+     if (*should_use_multiview){
+	  *needed_pipelines = 1;
+     } else {
+	  needed_pipelines = view_count;
+     }
+}
 
 struct create_graphics_pipeline_thread {
      //vc_info_wait_threads
      XrInstance *xr_instance_ptr;
      view_configuration_info* vc_info;
+     char* use_multiview;//Todo: Put this in vc_info?
+     uint32_t* pipelines_count;
      //device_wait_threads
      vk_device_wrapper* vk_wdevice_ptr;
      //session_format_wait_threads
@@ -1770,15 +1781,13 @@ struct create_graphics_pipeline_thread {
      //Since we won't use it (for rendering) until we join it back with the main thread
      XrSpace *reference_space_view_ptr;
      //Main output
-     VkPipeline* vk_graphics_pipeline;
+     VkPipeline** vk_pipelines_ptr_ptr;
      /*uint32_t shader_count;
      char** shader_paths;
      VkShaderModule* shader_modules;*/
 };
 
 void *create_graphics_pipeline_thread(void *in_void){
-
-     char use_multiview = 0;
      
      //Return variables
      XrResult xr_result;
@@ -2066,6 +2075,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Initialise VkPipelineViewportStateCreateInfo
      //IMPORTANT TODO: Enable multiple viewports
      uint32_t view_count = vc_info->view_count;
+     //We will eventually use view_count to determine whether to enable multiview
+     //Our output pipeline array should also be initialised at this point
+     char use_multiview = *(in_struct->use_multiview);
+     uint32_t pipelines_count = *(in_struct->pipelines_count);
+     VkPipeline* vk_pipelines = *(in_struct->vk_pipelines_ptr_ptr)
      VkViewPort array_viewports[view_count];
      VkRect2D array_scissors[view_count];
      for (uint32_t width = 0, uint32_t height = 0,
@@ -2159,73 +2173,81 @@ void *create_graphics_pipeline_thread(void *in_void){
      }
      //We should probably use the same indicator for the other thing we are waiting for too,
      xr_session_ptr = in_struct->xr_session_ptr;
-
-     //Get view offsets
-
-     //First get current time for XrViewLocateInfo of xrLocateViews
-     struct timespec current_time;
-     if (clock_gettime(CLOCK_MONOTONIC, &current_time)){
-	  perror("clock_gettime for xrConvertTimespecTimeToTimeKHR failed");
-	  pthread_exit((void*)1);
-     }
-     XrTime current_xr_time;
-     xr_result = xrConvertTimespecTimeToTimeKHR(*xr_instance_ptr, &current_time, &current_xr_time);
-     if(XR_FAILED(xr_result)){
-	  error_openxr_message(xr_result, "convert timespec to XrTime");
-	  pthread_exit((void*)1);
-     }
-     
-     time_message("Retrieved current XrTime");
-
-     //Get reference space view
-     reference_space_view_ptr = in_struct->reference_space_view_ptr;
-     if (get_reference_space_view(xr_session_ptr, reference_space_view_ptr)){
-	  fprintf(stderr, "Could not get reference space view");
-	  pthread_exit((void*)1);
-     }
-     time_message("Retrieved reference_space_view");
-
-     //Finally get the view offsets
-     struct XrViewLocateInfo view_locate_info = {
-	  .type = XR_TYPE_VIEW_LOCATE_INFO,
-	  .next = NULL,
-	  .viewConfigurationType = vc_info->xr_vct,
-	  .displayTime = current_xr_time,
-	  .space = *reference_space_view_ptr
-     };
-     XrViewState xr_view_state = {
-	  .type = XR_TYPE_VIEW_STATE
-     };
-     XrView xr_views[view_count];
-     uint32_t view_count_output = view_count;
-     xr_result = xrLocateViews(*xr_session_ptr,
-			       &view_locate_info,
-			       view_count_output,
-			       &view_count_output,
-			       xr_views);
      
      
      //This is where we do multiview
      //First create VkRenderPassMultiviewCreateInfo
      //TODO: Use VkRenderPassMultiviewCreateInfoKHR instead if we are on Vulkan 1.0 and need to use it as an extension
      uint32_t subpass_count = 1;
-     uint32_t view_masks[subpass_count];
-     VkRenderPassMultiviewCreateInfo multiview_createinfo = {
-	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
-	  .pNext = NULL,
-	  //I think this is just the sub-passes within each view?
-	  //So no need for one for each view?
-	  //Reference uses 1, so I will try it
-	  .subpassCount = subpass_count,
-	  //FINISH
-	  .pViewMasks = view_masks,
-	  //There are this many view offsets therefore it must be equivilent to view_count?
-	  .dependencyCount = view_count,
-	  //There is no OpenXR API to get IPD?!??
-	  .pViewOffsets = ,
-	  .correlationMaskCount = 0,
-	  .pCorrelationMasks = NULL
-     };
+
+     if (use_multiview){
+	  //Get view offsets
+
+	  //First get current time for XrViewLocateInfo of xrLocateViews
+	  struct timespec current_time;
+	  if (clock_gettime(CLOCK_MONOTONIC, &current_time)){
+	       perror("clock_gettime for xrConvertTimespecTimeToTimeKHR failed");
+	       pthread_exit((void*)1);
+	  }
+	  XrTime current_xr_time;
+	  xr_result = xrConvertTimespecTimeToTimeKHR(*xr_instance_ptr, &current_time, &current_xr_time);
+	  if(XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "convert timespec to XrTime");
+	       pthread_exit((void*)1);
+	  }
+     
+	  time_message("Retrieved current XrTime");
+
+	  //Get reference space view
+	  reference_space_view_ptr = in_struct->reference_space_view_ptr;
+	  if (get_reference_space_view(xr_session_ptr, reference_space_view_ptr)){
+	       fprintf(stderr, "Could not get reference space view");
+	       pthread_exit((void*)1);
+	  }
+	  time_message("Retrieved reference_space_view");
+
+	  //Finally get the view offsets
+	  struct XrViewLocateInfo view_locate_info = {
+	       .type = XR_TYPE_VIEW_LOCATE_INFO,
+	       .next = NULL,
+	       .viewConfigurationType = vc_info->xr_vct,
+	       .displayTime = current_xr_time,
+	       .space = *reference_space_view_ptr
+	  };
+	  XrViewState xr_view_state = {
+	       .type = XR_TYPE_VIEW_STATE
+	  };
+	  XrView xr_views[view_count];
+	  uint32_t view_count_output = view_count;
+	  xr_result = xrLocateViews(*xr_session_ptr,
+				    &view_locate_info,
+				    view_count_output,
+				    &view_count_output,
+				    xr_views);
+
+	  //Create multiview struct
+	  uint32_t view_masks[subpass_count];
+	  int32_t view_offsets[view_count];
+	  for (uint32_t i=0; i<view_count; i++){
+	       view_offsets[i] = xr_views.position.x;
+	  }
+	  VkRenderPassMultiviewCreateInfo multiview_createinfo = {
+	       .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
+	       .pNext = NULL,
+	       //I think this is just the sub-passes within each view?
+	       //So no need for one for each view?
+	       //Reference uses 1, so I will try it
+	       .subpassCount = subpass_count,
+	       //FINISH
+	       .pViewMasks = view_masks,
+	       //There are this many view offsets therefore it must be equivilent to view_count?
+	       .dependencyCount = view_count,
+	       //There is no OpenXR API to get IPD?!??
+	       .pViewOffsets = ,
+	       .correlationMaskCount = 0,
+	       .pCorrelationMasks = NULL
+	  };
+     }
 
      
      VkAttachmentDescription attachment_descriptions[view_count];
@@ -2251,11 +2273,11 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  
      
      //Then create VkRenderPassCreateInfo with it in it!
-     uint32_t subpass_count;
+     //uint32_t subpass_count is defined in MultiviewCreateInfo
      VkSubpassDescription subpasses[subpass_count];
      VkRenderPassCreateInfo render_pass = {
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-	  .pNext = &multiview_createinfo,
+	  .pNext = NULL,
 	  .flags = 0,
 	  //IMPORTANT TODO: Why is this hardcoded?
 	  .attachmentCount = 2,
@@ -2266,6 +2288,9 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .dependencyCount = 0,
 	  .pDependencies = NULL
      };
+     if (use_multiview){
+	  render_pass.pNext = &multiview_createinfo;
+     }
      
      vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_pass);
      if (vk_result<0){
@@ -2275,8 +2300,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 
      time_message("Created render pass");
 
-     //Initialise VkPipeline
-     VkGraphicsPipelineCreateInfo pipeline_create_info = {
+     //Initialise VkPipeline(s)
+     VkGraphicsPipelineCreateInfo pipeline_create_infos[pipelines_count] = {
 	  .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
 	  .pNext = NULL,
 	  //Lots of flags here!
@@ -2294,13 +2319,14 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .pDepthStencilState = NULL,
 	  .pColorBlendState = &color_blend_state,
 	  .pDynamicState = &dynamic_state,
-	  .layout = &pipeline_layout,//Todo
-	  .renderPass = &render_pass,//Todo
+	  .layout = &pipeline_layout,
+	  .renderPass = &render_pass,
 	  //Todo: Should this be 0?
 	  .subpass = 0,
 	  .basePipelineHandle = VK_NULL_HANDLE,
 	  .basePipelineIndex = -1
-     }
+     };
+     vkCreateGraphicsPipelines(vk_device, VK_NULL_HANDLE, pipelines_count, pipeline_create_infos, NULL, vk_pipelines);
      
      //Free shaders ("A shader module **can** be destroyed while pipelines created using its shaders are still in use." -- https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/vkDestroyShaderModule.html)
      for (uint32_t i=0; i<shader_count; i++){
@@ -2315,21 +2341,23 @@ void *create_graphics_pipeline_thread(void *in_void){
 //We are currently loading 2 shaders.
 //So that should be the size of shader_module_array
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
-int start_create_graphics_pipeline(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, //vc_info_wait_threads
+int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, char* use_multiview, uint32_t* pipelines_count,//vc_info_wait_threads
 				   vk_device_wrapper* vk_wdevice_ptr, //device_wait_threads
 				   XrSession *xr_session_ptr, int64_t* img_format, //session_format_wait_threads
-				   XrSpace* reference_space_view_ptr, VkPipeline* vk_graphics_pipeline_ptr, //pthread_join
+				   XrSpace* reference_space_view_ptr, VkPipeline** vk_pipelines_ptr_ptr, //pthread_join
 				   pthread_t* thread_ptr){
      int return_value;
 
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .xr_instance_ptr = xr_instance_ptr,
 	  .vc_info = vc_info,
+	  .use_multiview = use_multiview,
+	  .pipelines_count = pipelines_count,
 	  .vk_wdevice_ptr = vk_wdevice_ptr,
 	  .xr_session_ptr = xr_session_ptr,
 	  .img_format = img_format,
 	  .reference_space_view_ptr = reference_space_view_ptr,
-	  .vk_graphics_pipeline = vk_graphics_pipeline_ptr
+	  .vk_pipelines_ptr_ptr = vk_pipelines_ptr_ptr
 	  /*.shader_count = shader_count,
 	  .shader_paths = vk_shader_path_array,
 	  .shader_modules = shader_module_array*/
@@ -2446,6 +2474,8 @@ int main (int argc, char **argv) {
      //These go at the beginning so we can run our functions which wait for them to be initialised immediately
      XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
+     char use_multiview;
+     uint32_t pipelines_count;
      vc_info.initialised = 0;
      vk_device_wrapper vk_device_wrapper;
      vk_device_wrapper.vk_device_initialised = 0;
@@ -2453,14 +2483,14 @@ int main (int argc, char **argv) {
      int64_t img_format = VK_FORMAT_UNDEFINED;
      //Output variables
      XrSpace reference_space_view;
-     VkPipeline vk_graphics_pipeline;
+     VkPipeline* vk_pipelines_ptr = NULL;
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
-     start_load_shaders(&xr_instance, &vc_info,//vc_info_wait_threads
+     start_load_shaders(&xr_instance, &vc_info, &use_multiview, &pipelines_count,//vc_info_wait_threads
 			&vk_device_wrapper,//device_wait_threads
 			&xr_session, &img_format,//session_format_wait_threads
-			&reference_space_view, &vk_graphics_pipeline,//pthread_join
+			&reference_space_view, &vk_pipelines_ptr,//pthread_join
 			&load_shader_pthread);
      //Put them in structs
      //Maybe doing this right after initialisation saves a tiny fraction of time? 
@@ -2543,6 +2573,11 @@ int main (int argc, char **argv) {
 	  return 1;
      }
      time_message("Retrieved view configuration views");
+
+     //Todo: Just put this in vc_info?
+     calculate_needed_pipelines_multiview(vc_info.view_count, &use_multiview, &pipelines_count);
+     vk_pipelines[pipelines_count];
+     vk_pipelines_ptr = vk_pipelines;
      
      view_count_initialised = 1;
      time_message("View configuration info retrieved");
