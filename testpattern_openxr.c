@@ -2062,12 +2062,14 @@ void *create_graphics_pipeline_thread(void *in_void){
      //This is out of order in terms of the struct, but in order in terms of when we can initialise it
      //Wait for view info
      view_configuration_info* vc_info = in_struct->vc_info;
+     time_message("Waiting for view configuration info to be initialised...");
      while (!vc_info->initialised){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
 	  }
      }
+     time_message("View configuration info now available; continuing to create Vulkan pipelines");
      //Also retrieve xr_instance_ptr
      //TODO: Rework this to have the same initialisation indicator as vc_info?
      xr_instance_ptr = in_struct->xr_instance_ptr;
@@ -2111,14 +2113,14 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Instead, loop. If the device is not yet initialised, pause. Even if SIGCONT comes by mistake, we will just pause again and continue doing so until it is marked as initialised
      //SIGCONT should be made to run on all threads waiting for the vk_device to be free so that our SIGSTOP lock is released
      vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice_ptr;
+     time_message("Waiting for Vulkan device wrapper to be initialised...");
      while (!vk_wdevice->vk_device_initialised){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
 	  }
      }
-
-     time_message("Detected Vulkan device wrapper as initialised");
+     time_message("Vulkan device wrapper now available; continuing to create Vulkan pipelines");
      
      //our vk_device is now initialised
      //We can now initialise everything depending on a vk_device
@@ -2164,6 +2166,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 
      //Wait for info we need to initialise multiview (IPD) and attachment_descriptions (img_format)
      int64_t* img_format = in_struct->img_format;
+     time_message("Waiting for image format info to be initialised...");
      //TODO: DISAMBIGUATE THIS!! Maybe put indicator of initialisation in wait_threads or something?
      while (*img_format == VK_FORMAT_UNDEFINED){
 	  if(raise(SIGSTOP)){
@@ -2171,6 +2174,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	       pthread_exit((void*)1);
 	  }
      }
+     time_message("Image format now available; continuing to create Vulkan pipelines");
      //We should probably use the same indicator for the other thing we are waiting for too,
      xr_session_ptr = in_struct->xr_session_ptr;
      
@@ -2247,6 +2251,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	       .correlationMaskCount = 0,
 	       .pCorrelationMasks = NULL
 	  };
+	  time_message("Set up multiview");
      }
 
      
@@ -2327,12 +2332,14 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .basePipelineIndex = -1
      };
      vkCreateGraphicsPipelines(vk_device, VK_NULL_HANDLE, pipelines_count, pipeline_create_infos, NULL, vk_pipelines);
+     time_message("Created Vulkan graphics pipelines");
      
      //Free shaders ("A shader module **can** be destroyed while pipelines created using its shaders are still in use." -- https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/vkDestroyShaderModule.html)
      for (uint32_t i=0; i<shader_count; i++){
 	  //Do not need to check return value as this returns void
 	  vkDestroyShaderModule(vk_wdevice->vk_device, &shader_modules[i], NULL);
      }
+     time_message("Destroyed shader modules");
 
      pthread_exit((void*)0);
 }
