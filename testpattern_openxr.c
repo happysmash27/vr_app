@@ -34,10 +34,11 @@ typedef struct wait_threads {
      pthread_t *threads;
 } wait_threads;
 int resume_wait_threads(wait_threads* wait_threads_ptr){
+     int pthread_kill_return = 0;
      for (uint32_t i=0; i<wait_threads_ptr->count; i++){
-	  if (pthread_kill(wait_threads_ptr->threads[i], SIGCONT)){
-	       fprintf(stderr, "Error: Could not resume all wait_threads.\n");
-	       return 1;
+	  pthread_kill_return = pthread_kill(wait_threads_ptr->threads[i], SIGCONT);
+	  if (pthread_kill_return){
+	       fprintf(stderr, "Error: Could not resume wait_thread %d due to error %d.\n", i, pthread_kill_return);
 	  }
      }
      return 0;
