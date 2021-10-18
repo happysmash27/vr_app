@@ -2082,9 +2082,16 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Wait until we know what our resolutions are
      //This is out of order in terms of the struct, but in order in terms of when we can initialise it
      //Wait for view info
+     fprintf(stderr, "in_struct: %p\n", (void*)in_struct);
      view_configuration_info* vc_info = in_struct->vc_info;
-     time_message("Waiting for view configuration info to be initialised...");
-     while (!vc_info->initialised){
+     time_message("Waiting for view configuration info to be initialised");
+     for (size_t i=0; i<sizeof(view_configuration_info); i++){
+	  fprintf(stderr, "in_struct byte %zu: %hhx\n", i, ((unsigned char*)in_void)[i]);
+     }
+     fprintf(stderr, "in_struct->vc_info: %p\n", (void*)in_struct->vc_info);
+     fprintf(stderr, "vc_info: %p\n", (void*)vc_info);
+     fprintf(stderr, "vc_info->initialised: %d\n", vc_info->initialised);
+     while (!(vc_info->initialised)){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
@@ -2401,6 +2408,8 @@ int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configurat
 				    pthread_t* thread_ptr){
      int return_value;
 
+     fprintf(stderr, "vc_info in start_create_graphics_pipelines: %p\n", vc_info);
+
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .xr_instance_ptr = xr_instance_ptr,
 	  .vc_info = vc_info,
@@ -2414,6 +2423,8 @@ int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configurat
 	  .shader_paths = vk_shader_path_array,
 	  .shader_modules = shader_module_array*/
      };
+     fprintf(stderr, "create_graphics_pipeline_struct.vc_info: %p\n", create_graphics_pipeline_struct.vc_info);
+     fprintf(stderr, "create_graphics_pipeline_struct: %p\n", &create_graphics_pipeline_struct);
      return_value = pthread_create(thread_ptr, NULL,
 				   &create_graphics_pipeline_thread,
 				   (void *)&create_graphics_pipeline_struct);
@@ -2531,6 +2542,7 @@ int main (int argc, char **argv) {
      view_configuration_info vc_info;
      char use_multiview;
      vc_info.initialised = 0;
+     fprintf(stderr, "vc_info.initialised: %d\n", vc_info.initialised);
      vk_device_wrapper vk_device_wrapper = {
 	  .phys_device = VK_NULL_HANDLE,
 	  .vk_device = VK_NULL_HANDLE,
@@ -2554,6 +2566,7 @@ int main (int argc, char **argv) {
 				    &xr_session, &img_format,//session_format_wait_threads
 				    &reference_space_view, &vk_pipelines_ptr,//pthread_join
 				    &load_shader_pthread);
+     time_message("Created graphics pipeline creation thread");
      //Put them in structs
      //Maybe doing this right after initialisation saves a tiny fraction of time? 
      //Todo: Move this (vc_info_wait_threads way down to right before view count is initialised
