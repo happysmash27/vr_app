@@ -2082,15 +2082,8 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Wait until we know what our resolutions are
      //This is out of order in terms of the struct, but in order in terms of when we can initialise it
      //Wait for view info
-     fprintf(stderr, "in_struct: %p\n", (void*)in_struct);
      view_configuration_info* vc_info = in_struct->vc_info;
      time_message("Waiting for view configuration info to be initialised");
-     for (size_t i=0; i<sizeof(view_configuration_info); i++){
-	  fprintf(stderr, "in_struct byte %zu: %hhx\n", i, ((unsigned char*)in_void)[i]);
-     }
-     fprintf(stderr, "in_struct->vc_info: %p\n", (void*)in_struct->vc_info);
-     fprintf(stderr, "vc_info: %p\n", (void*)vc_info);
-     fprintf(stderr, "vc_info->initialised: %d\n", vc_info->initialised);
      while (!(vc_info->initialised)){
 	  if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
@@ -2502,7 +2495,6 @@ int main (int argc, char **argv) {
      view_configuration_info vc_info;
      char use_multiview;
      vc_info.initialised = 0;
-     fprintf(stderr, "vc_info.initialised: %d\n", vc_info.initialised);
      vk_device_wrapper vk_device_wrapper = {
 	  .phys_device = VK_NULL_HANDLE,
 	  .vk_device = VK_NULL_HANDLE,
