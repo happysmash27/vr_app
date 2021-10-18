@@ -1880,13 +1880,13 @@ void *create_graphics_pipeline_thread(void *in_void){
 	       perror("Failed to seek start of shader file");
 	       pthread_exit((void *)1);
 	  }
-	  if(read(shader_file_fd, shader_bufs[i], shader_file_end)){
+	  if(read(shader_file_fd, shader_bufs[i], shader_file_end)<0){
 	       perror("Failed to read shader file");
 	       pthread_exit((void *)1);
 	  }
 
 	  //Close file
-	  if (close(shader_file_fd)){
+	  if (close(shader_file_fd)<0){
 	       perror("Could not close shader file");
 	       pthread_exit((void *)1);
 	  }
