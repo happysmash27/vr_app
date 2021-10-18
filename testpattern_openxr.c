@@ -36,12 +36,17 @@ typedef struct wait_threads {
 int resume_wait_threads(wait_threads* wait_threads_ptr){
      int pthread_kill_return = 0;
      for (uint32_t i=0; i<wait_threads_ptr->count; i++){
-	  pthread_kill_return = pthread_kill(wait_threads_ptr->threads[i], SIGCONT);
+	  //pthread_kill_return = pthread_kill(wait_threads_ptr->threads[i], SIGCONT);
+	  pthread_kill_return = pthread_kill(wait_threads_ptr->threads[i], SIGUSR1);
 	  if (pthread_kill_return){
 	       fprintf(stderr, "Error: Could not resume wait_thread %d due to error %d.\n", i, pthread_kill_return);
 	  }
      }
      return 0;
+}
+
+void wake_handler(int sig){
+     fprintf(stderr, "Thread restarted\n");
 }
 
 //Global timing so we can get our run time in other functions and threads
@@ -2085,10 +2090,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      view_configuration_info* vc_info = in_struct->vc_info;
      time_message("Waiting for view configuration info to be initialised");
      while (!(vc_info->initialised)){
-	  if(raise(SIGSTOP)){
+	  /*if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
-	  }
+	  }*/
+	  pause();
      }
      time_message("View configuration info and XR instance now available; continuing to create Vulkan pipelines");
      //Also retrieve xr_instance_ptr
@@ -2150,10 +2156,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      vk_device_wrapper* vk_wdevice = in_struct->vk_wdevice_ptr;
      time_message("Waiting for Vulkan device wrapper to be initialised...");
      while (!vk_wdevice->vk_device_initialised){
-	  if(raise(SIGSTOP)){
+	  /*if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
-	  }
+	  }*/
+	  pause();
      }
      time_message("Vulkan device wrapper now available; continuing to create Vulkan pipelines");
      
@@ -2204,10 +2211,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      time_message("Waiting for image format info to be initialised...");
      //TODO: DISAMBIGUATE THIS!! Maybe put indicator of initialisation in wait_threads or something?
      while (*img_format == VK_FORMAT_UNDEFINED){
-	  if(raise(SIGSTOP)){
+	  /*if(raise(SIGSTOP)){
 	       fprintf(stderr, "Failed to raise signal!\n");
 	       pthread_exit((void*)1);
-	  }
+	  }*/
+	  pause();
      }
      time_message("Image format now available; continuing to create Vulkan pipelines");
      //We should probably use the same indicator for the other thing we are waiting for too,
@@ -2525,6 +2533,8 @@ int main (int argc, char **argv) {
 	  .reference_space_view_ptr = &reference_space_view,
 	  .vk_pipelines_ptr_ptr = &vk_pipelines_ptr
      };
+     //So we can use SIGUSR1 to restart the thread without killing it
+     signal(SIGUSR1, wake_handler);
      int return_value = pthread_create(&load_shader_pthread, NULL,
 				       &create_graphics_pipeline_thread,
 				       (void *)&create_graphics_pipeline_struct);
@@ -2567,6 +2577,7 @@ int main (int argc, char **argv) {
      global_closeobjs.xr_instance_count = 1;
      //Also initialise our signal handling right before creating the first object that needs to be freed
      //TODO: Change to sigaction to be more portable
+     //TODO: Make thread-sensative
      signal(SIGINT, stop_running);
      signal(SIGTERM, stop_running);
      if(init_openxr_instance(&xr_instance)){
