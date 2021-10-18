@@ -2395,46 +2395,6 @@ void *create_graphics_pipeline_thread(void *in_void){
      pthread_exit((void*)0);
 }
 
-//Wrap create_graphics_pipeline_thread() so we don't have an extra struct create_graphics_pipeline_thread taking up space in our stack for the entire lifetime of the program
-//We are currently loading 2 shaders.
-//So that should be the size of shader_module_array
-//wait_threads->threads should also be initialised to an array where wait_thread_index is in
-int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, char* use_multiview,
-                                                                                                 //vc_info_wait_threads
-				    vk_device_wrapper* vk_wdevice_ptr, //device_wait_threads
-				    //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
-				    XrSession *xr_session_ptr, int64_t* img_format, //session_format_wait_threads
-				    XrSpace* reference_space_view_ptr, VkPipeline** vk_pipelines_ptr_ptr, //pthread_join
-				    pthread_t* thread_ptr){
-     int return_value;
-
-     fprintf(stderr, "vc_info in start_create_graphics_pipelines: %p\n", vc_info);
-
-     struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
-	  .xr_instance_ptr = xr_instance_ptr,
-	  .vc_info = vc_info,
-	  .use_multiview = use_multiview,
-	  .vk_wdevice_ptr = vk_wdevice_ptr,
-	  .xr_session_ptr = xr_session_ptr,
-	  .img_format = img_format,
-	  .reference_space_view_ptr = reference_space_view_ptr,
-	  .vk_pipelines_ptr_ptr = vk_pipelines_ptr_ptr
-	  /*.shader_count = shader_count,
-	  .shader_paths = vk_shader_path_array,
-	  .shader_modules = shader_module_array*/
-     };
-     fprintf(stderr, "create_graphics_pipeline_struct.vc_info: %p\n", create_graphics_pipeline_struct.vc_info);
-     fprintf(stderr, "create_graphics_pipeline_struct: %p\n", &create_graphics_pipeline_struct);
-     return_value = pthread_create(thread_ptr, NULL,
-				   &create_graphics_pipeline_thread,
-				   (void *)&create_graphics_pipeline_struct);
-     if (return_value){
-	  fprintf(stderr, "Error: Unable to create thread due to error %d", return_value);
-	  return 1;
-     }
-     return 0;
-}
-
 //destroy_vk_pipelines() is by destroy_vulkan_wdevice
 //TODO: Re-organise this
 
@@ -2560,12 +2520,27 @@ int main (int argc, char **argv) {
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
-     start_create_graphics_pipelines(&xr_instance, &vc_info, &use_multiview,//vc_info_wait_threads
-				    &vk_device_wrapper,//device_wait_threads
-				    //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
-				    &xr_session, &img_format,//session_format_wait_threads
-				    &reference_space_view, &vk_pipelines_ptr,//pthread_join
-				    &load_shader_pthread);
+
+     //Cannot be split into a seperate function that deallocates this array without using malloc to create it
+     //Because then all the variables are deleted before our function can read them :P
+     struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
+	  .xr_instance_ptr = &xr_instance,
+	  .vc_info = &vc_info,
+	  .use_multiview = &use_multiview,
+	  .vk_wdevice_ptr = &vk_device_wrapper,
+	  .xr_session_ptr = &xr_session,
+	  .img_format = &img_format,
+	  .reference_space_view_ptr = &reference_space_view,
+	  .vk_pipelines_ptr_ptr = &vk_pipelines_ptr
+     };
+     int return_value = pthread_create(&load_shader_pthread, NULL,
+				       &create_graphics_pipeline_thread,
+				       (void *)&create_graphics_pipeline_struct);
+     if (return_value){
+	  fprintf(stderr, "Error: Unable to create thread due to error %d", return_value);
+	  return 1;
+     }
+     
      time_message("Created graphics pipeline creation thread");
      //Put them in structs
      //Maybe doing this right after initialisation saves a tiny fraction of time? 
