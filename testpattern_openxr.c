@@ -1777,6 +1777,8 @@ struct create_graphics_pipeline_thread {
 };
 
 void *create_graphics_pipeline_thread(void *in_void){
+
+     char use_multiview = 0;
      
      //Return variables
      XrResult xr_result;
@@ -2168,6 +2170,11 @@ void *create_graphics_pipeline_thread(void *in_void){
      }
      XrTime current_xr_time;
      xr_result = xrConvertTimespecTimeToTimeKHR(*xr_instance_ptr, &current_time, &current_xr_time);
+     if(XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "convert timespec to XrTime");
+	  pthread_exit((void*)1);
+     }
+     
      time_message("Retrieved current XrTime");
 
      //Get reference space view
@@ -2185,7 +2192,17 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .viewConfigurationType = vc_info->xr_vct,
 	  .displayTime = current_xr_time,
 	  .space = *reference_space_view_ptr
-     }
+     };
+     XrViewState xr_view_state = {
+	  .type = XR_TYPE_VIEW_STATE
+     };
+     XrView xr_views[view_count];
+     uint32_t view_count_output = view_count;
+     xr_result = xrLocateViews(*xr_session_ptr,
+			       &view_locate_info,
+			       view_count_output,
+			       &view_count_output,
+			       xr_views);
      
      
      //This is where we do multiview
@@ -2202,7 +2219,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .subpassCount = subpass_count,
 	  //FINISH
 	  .pViewMasks = view_masks,
-	  .dependencyCount = 0,
+	  //There are this many view offsets therefore it must be equivilent to view_count?
+	  .dependencyCount = view_count,
 	  //There is no OpenXR API to get IPD?!??
 	  .pViewOffsets = ,
 	  .correlationMaskCount = 0,
@@ -2239,6 +2257,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
 	  .pNext = &multiview_createinfo,
 	  .flags = 0,
+	  //IMPORTANT TODO: Why is this hardcoded?
 	  .attachmentCount = 2,
 	  .pAttachments = attachment_descriptions,
 	  .subpassCount = 1,
