@@ -428,6 +428,10 @@ typedef struct vk_device_wrapper {
      //But we are not re-locking it. Once it is open, it stays open until the program finishes.
      //Hopefully we are not making a silly mistake here. 
      uint8_t vk_device_initialised;
+     //TODO: Make this not so messy
+     uint32_t vk_pipeline_count;
+     VkPipelines* vk_pipelines;
+     //Is this even set to automatically deallocate?
      vk_queue_list vk_queue_list;
      //We need to know the VkDevice to free these
      uint32_t vk_command_pool_wrapper_count;
@@ -562,11 +566,34 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
      return 0;
 }
 
+void destroy_vk_pipelines(VkDevice* vk_device; uint32_t pipelines_count, VkPipeline* vk_pipelines){
+     for (uint32_t i=0; i<pipelines_count; i++){
+	  //TODO: Implement this NULL handle check in other places too
+	  if (vk_pipelines[i] != VK_NULL_HANDLE){
+	       vkDestroyPipelines(*vk_device, vk_pipelines[i], NULL);
+	  }
+     }
+}
+
+void destroy_wvk_pipelines(vk_device_wrapper* vk_wdevice){
+     uint32_t pipelines_count = vk_wdevice->vk_pipeline_count;
+     VkPipelines* vk_pipelines = vk_wdevice->vk_pipelines;
+     for (uint32_t i=pipelines_count-1; i>0; i--){
+	  //TODO: Implement this NULL handle check in other places too
+	  //TODO: Test stability of this if we run ctrl+c multiple times
+	  if (vk_pipelines[i] != VK_NULL_HANDLE){
+	       vkDestroyPipelines(*vk_device, vk_pipelines[i], NULL);
+	  }
+	  vk_wdevice->vk_pipeline_count--;
+     }
+}
+
 int destroy_vulkan_wdevice(vk_device_wrapper *vk_device_wrapper_ptr){
      fprintf(stderr, "Destroying Vulkan device... \n");
      free(vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex);
      free(vk_device_wrapper_ptr->vk_queue_list.queueIndex);
      free(vk_device_wrapper_ptr->vk_queue_list.queue);
+     destroy_wvk_pipelines(vk_device_wrapper_ptr);
      vkDestroyDevice(vk_device_wrapper_ptr->vk_device, NULL);
      return 0;
 }
@@ -1770,8 +1797,8 @@ struct create_graphics_pipeline_thread {
      XrInstance *xr_instance_ptr;
      view_configuration_info* vc_info;
      char* use_multiview;//Todo: Put this in vc_info?
-     uint32_t* pipelines_count;
      //device_wait_threads
+     //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
      vk_device_wrapper* vk_wdevice_ptr;
      //session_format_wait_threads
      XrSession *xr_session_ptr;
@@ -2106,7 +2133,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .viewPortCount = view_count,
 	  .pViewPorts = array_viewports,
 	  .scissorCount = view_count,
-	  .pScissors = array_scissors
+ 	  .pScissors = array_scissors
      };
 
      //In case device is already initialised, don't pause immediately
@@ -2348,18 +2375,19 @@ void *create_graphics_pipeline_thread(void *in_void){
 //We are currently loading 2 shaders.
 //So that should be the size of shader_module_array
 //wait_threads->threads should also be initialised to an array where wait_thread_index is in
-int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, char* use_multiview, uint32_t* pipelines_count,//vc_info_wait_threads
-				   vk_device_wrapper* vk_wdevice_ptr, //device_wait_threads
-				   XrSession *xr_session_ptr, int64_t* img_format, //session_format_wait_threads
-				   XrSpace* reference_space_view_ptr, VkPipeline** vk_pipelines_ptr_ptr, //pthread_join
-				   pthread_t* thread_ptr){
+int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configuration_info* vc_info, char* use_multiview,
+                                                                                                 //vc_info_wait_threads
+				    vk_device_wrapper* vk_wdevice_ptr, //device_wait_threads
+				    //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
+				    XrSession *xr_session_ptr, int64_t* img_format, //session_format_wait_threads
+				    XrSpace* reference_space_view_ptr, VkPipeline** vk_pipelines_ptr_ptr, //pthread_join
+				    pthread_t* thread_ptr){
      int return_value;
 
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .xr_instance_ptr = xr_instance_ptr,
 	  .vc_info = vc_info,
 	  .use_multiview = use_multiview,
-	  .pipelines_count = pipelines_count,
 	  .vk_wdevice_ptr = vk_wdevice_ptr,
 	  .xr_session_ptr = xr_session_ptr,
 	  .img_format = img_format,
@@ -2378,6 +2406,9 @@ int start_create_graphics_pipelines(XrInstance *xr_instance_ptr, view_configurat
      }
      return 0;
 }
+
+//destroy_vk_pipelines() is by destroy_vulkan_wdevice
+//TODO: Re-organise this
 
 struct openxr_prepare {
      XrInstance *xr_instance;
@@ -2482,10 +2513,16 @@ int main (int argc, char **argv) {
      XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
      char use_multiview;
-     uint32_t pipelines_count;
      vc_info.initialised = 0;
-     vk_device_wrapper vk_device_wrapper;
-     vk_device_wrapper.vk_device_initialised = 0;
+     vk_device_wrapper vk_device_wrapper = {
+	  .phys_device = VK_NULL_HANDLE,
+	  .vk_device = VK_NULL_HANDLE,
+	  .vk_device_initialised = 0,
+	  .vk_pipeline_count = 0,
+	  .vk_pipelines = NULL,
+	  .vk_command_pool_wrapper_count = 0,
+	  .vk_command_pool_wrapper = NULL
+     };
      XrSession xr_session;
      int64_t img_format = VK_FORMAT_UNDEFINED;
      //Output variables
@@ -2494,8 +2531,9 @@ int main (int argc, char **argv) {
 
      //Start threads to load resources
      pthread_t load_shader_pthread;
-     start_load_shaders(&xr_instance, &vc_info, &use_multiview, &pipelines_count,//vc_info_wait_threads
+     start_load_shaders(&xr_instance, &vc_info, &use_multiview,//vc_info_wait_threads
 			&vk_device_wrapper,//device_wait_threads
+			//vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
 			&xr_session, &img_format,//session_format_wait_threads
 			&reference_space_view, &vk_pipelines_ptr,//pthread_join
 			&load_shader_pthread);
@@ -2581,10 +2619,13 @@ int main (int argc, char **argv) {
      }
      time_message("Retrieved view configuration views");
 
-     //Todo: Just put this in vc_info?
-     calculate_needed_pipelines_multiview(vc_info.view_count, &use_multiview, &pipelines_count);
-     vk_pipelines[pipelines_count];
-     vk_pipelines_ptr = vk_pipelines;
+     //TODO: What a mess of variables
+     //Fix inconsistency between location of vk_pipelines for pipeline creation thread and vk_pipeline_count
+     uint32_t pipeline_count_tmp;
+     calculate_needed_pipelines_multiview(vc_info.view_count, &use_multiview, &pipeline_count_tmp);
+     vk_pipelines[pipeline_count_tmp] = {VK_NULL_HANDLE};
+     vk_device_wrapper->vk_pipelines = vk_pipelines_ptr = vk_pipelines;
+     vk_device_wrapper->vk_pipeline_count = pipeline_count_tmp;
      
      view_count_initialised = 1;
      time_message("View configuration info retrieved");
@@ -2709,12 +2750,12 @@ int main (int argc, char **argv) {
      init_time_wrapper(&frame_time);
      
      looping = 1;
-     while (looping) {
+     /*while (looping) {
 	  //Process events. 
 	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
 				      &frame_time, &vk_device_wrapper, vk_cmd_pool_wrap.cmd_buf[0], &xr_swapchains);
 	  //time_message("Rendered frame");
-     }
+     }*/
 
      // Clean up
      destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
