@@ -584,11 +584,12 @@ void destroy_vk_pipelines(VkDevice* vk_device, uint32_t pipelines_count, VkPipel
 void destroy_wvk_pipelines(vk_device_wrapper* vk_wdevice){
      uint32_t pipelines_count = vk_wdevice->vk_pipeline_count;
      VkPipeline* vk_pipelines = vk_wdevice->vk_pipelines;
-     for (uint32_t i=pipelines_count-1; i>0; i--){
+     for (uint32_t i=pipelines_count; i>0; i--){
+	  fprintf(stderr, "Destroying pipeline %d...\n", i-1);
 	  //TODO: Implement this NULL handle check in other places too
 	  //TODO: Test stability of this if we run ctrl+c multiple times
 	  if (vk_pipelines[i] != VK_NULL_HANDLE){
-	       vkDestroyPipeline(vk_wdevice->vk_device, vk_pipelines[i], NULL);
+	       vkDestroyPipeline(vk_wdevice->vk_device, vk_pipelines[i-1], NULL);
 	  }
 	  vk_wdevice->vk_pipeline_count--;
      }
@@ -1791,7 +1792,7 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
 }
 
 void calculate_needed_pipelines_multiview(uint32_t view_count, char* should_use_multiview, uint32_t* needed_pipelines){
-     *should_use_multiview = 1;
+     *should_use_multiview = 0;
      if (*should_use_multiview){
 	  *needed_pipelines = 1;
      } else {
@@ -1923,15 +1924,6 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //This can be NULL, so we will leave it at that until it is needed to write the program more quickly
 	  shader_stages[i].pSpecializationInfo = NULL;
      }
-     //Shader stage initialisation info
-     //We are pointing the modules to where they will be when they are created after vk_device is initialised
-     //col_vert vertex shader stage
-     shader_stages[vertex_shader_index].stage = VK_SHADER_STAGE_VERTEX_BIT;
-     shader_stages[vertex_shader_index].module = shader_modules[vertex_shader_index];
-     //col_vert fragment shader stage
-     shader_stages[fragment_shader_index].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-     shader_stages[fragment_shader_index].module = shader_modules[fragment_shader_index];
-
 
      
      //Initialise VkPipelineVertexInputStateCreateInfo
@@ -2020,7 +2012,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .depthBiasSlopeFactor = 1,
 	  //Useful for rendering lines, but we are not rendering any lines yet
 	  //Making lines wider than 1 reguires enabling the wideLines GPU feature: https://vulkan-tutorial.com/Drawing_a_triangle/Graphics_pipeline_basics/Fixed_functions
-	  .lineWidth = 0
+	  //"The Vulkan spec states: If the pipeline is being created with pre-rasterization shader state, and the wide lines feature is not enabled, and no element of the pDynamicStates member of pDynamicState is VK_DYNAMIC_STATE_LINE_WIDTH, the lineWidth member of pRasterizationState must be 1.0 (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/html/vkspec.html#VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-00749)"
+	  .lineWidth = 1
      };
 
 
@@ -2065,7 +2058,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
-	  .logicOpEnable = VK_TRUE,
+	  //"If logic operations feature not enabled, logicOpEnable must be VK_FALSE. The Vulkan spec states: If the logic operations feature is not enabled, logicOpEnable must be VK_FALSE (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/html/vkspec.html#VUID-VkPipelineColorBlendStateCreateInfo-logicOpEnable-00606)"
+	  .logicOpEnable = VK_FALSE,
 	  .logicOp = VK_LOGIC_OP_CLEAR,
 	  .attachmentCount = attachments_count,
 	  .pAttachments = attachments_array,
@@ -2116,17 +2110,23 @@ void *create_graphics_pipeline_thread(void *in_void){
      //We will eventually use view_count to determine whether to enable multiview
      //Our output pipeline array should also be initialised at this point
      char use_multiview = *(in_struct->use_multiview);
+     uint32_t per_pipeline_view_count;
+     if (use_multiview){
+	  per_pipeline_view_count = view_count;
+     } else {
+	  per_pipeline_view_count = 1;
+     }
      uint32_t pipelines_count = in_struct->vk_wdevice_ptr->vk_pipeline_count;
      VkPipeline* vk_pipelines = *(in_struct->vk_pipelines_ptr_ptr);
-     VkViewport array_viewports[view_count];
-     VkRect2D array_scissors[view_count];
+     VkViewport array_viewports[per_pipeline_view_count];
+     VkRect2D array_scissors[per_pipeline_view_count];
      //TODO: Make sure this weird use of the comma operator works right
      //Initially used `uint32_t width=0, uint32_t height=0, uint32_t i=0`, but this failed
      //Then tried `uint32_t width, height, i=0` like a weird combination of a multi-declaration,
      //but I fear that may not set everything to 0
      //So now I try uint32_t width=0, height=0, i=0, and it still compiles
      //Hopefully it works
-     for (uint32_t width=0, height=0, i=0; i<view_count; i++){
+     for (uint32_t width=0, height=0, i=0; i<per_pipeline_view_count; i++){
 	  width = vc_info->vcvs[i].recommendedImageRectWidth;
 	  height = vc_info->vcvs[i].recommendedImageRectHeight;
 	  array_viewports[i].x = 0;
@@ -2144,9 +2144,9 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
-	  .viewportCount = view_count,
+	  .viewportCount = per_pipeline_view_count,
 	  .pViewports = array_viewports,
-	  .scissorCount = view_count,
+	  .scissorCount = per_pipeline_view_count,
  	  .pScissors = array_scissors
      };
 
@@ -2167,7 +2167,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      //our vk_device is now initialised
      //We can now initialise everything depending on a vk_device
      VkDevice vk_device = vk_wdevice->vk_device;
-
+     
      //Create shader modules
      for (uint32_t i=0; i<shader_count; i++){
 	  shader_module_create_info.codeSize = shader_buf_sizes[i];
@@ -2181,6 +2181,17 @@ void *create_graphics_pipeline_thread(void *in_void){
      }
      time_message("Created shader modules");
 
+     //Shader stage initialisation info
+     //Put here because we are actually copying the values from the array, rather than merely linking them
+     //And they are not ready until now
+     //col_vert vertex shader stage
+     shader_stages[vertex_shader_index].stage = VK_SHADER_STAGE_VERTEX_BIT;
+     shader_stages[vertex_shader_index].module = shader_modules[vertex_shader_index];
+     //col_vert fragment shader stage
+     shader_stages[fragment_shader_index].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+     shader_stages[fragment_shader_index].module = shader_modules[fragment_shader_index];
+
+     
      //Create pipeline layout
      //This is used to specity uniform values
      VkPipelineLayout pipeline_layout;
@@ -2231,6 +2242,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      XrView xr_views[view_count];
      uint32_t view_masks[subpass_count];
      int32_t view_offsets[view_count];
+     uint32_t dependency_count = 0;
      VkRenderPassMultiviewCreateInfo multiview_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
 	  .pNext = NULL
@@ -2280,8 +2292,6 @@ void *create_graphics_pipeline_thread(void *in_void){
 				    &view_count_output,
 				    xr_views);
 
-	  time_message("Set up multiview");
-
 
 	  //Record view offsets
 	  for (uint32_t i=0; i<view_count; i++){
@@ -2297,11 +2307,13 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //TODO: On second thought, I don't think this is how view masks work
 	  multiview_createinfo.pViewMasks = view_masks;
 	  //There are this many view offsets therefore it must be equivilent to view_count?
-	  multiview_createinfo.dependencyCount = view_count;
+	  dependency_count = view_count;
+	  multiview_createinfo.dependencyCount = dependency_count;
 	  //There is no OpenXR API to get IPD?!??
 	  multiview_createinfo.pViewOffsets = view_offsets;
 	  multiview_createinfo.correlationMaskCount = 0;
 	  multiview_createinfo.pCorrelationMasks = NULL;
+	  time_message("Set up multiview");
      }
 
      
@@ -2323,26 +2335,55 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //But...
 	  //TODO: Do something other than hard-coding this
 	  attachment_descriptions[i].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-	  attachment_descriptions[i].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	  attachment_descriptions[i].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
      }
 	  
      
      //Then create VkRenderPassCreateInfo with it in it!
      //uint32_t subpass_count is defined in MultiviewCreateInfo
+     VkAttachmentReference color_attachment = {
+	  .attachment = 0,
+	  .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+     };
      VkSubpassDescription subpasses[subpass_count];
+     for (uint32_t i=0; i<subpass_count; i++){
+	  subpasses[i].flags = 0;
+	  //VK_PIPELINE_BIND_POINT_GRAPHICS is 0,
+	  //VK_PIPELINE_BIND_POINT_COMPUTE is 1,
+	  //and this has other things like ray tracing too
+	  subpasses[i].pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	  //Attachments that are read from the shader
+	  subpasses[i].inputAttachmentCount = 0;
+	  subpasses[i].pInputAttachments = NULL;
+	  //Color output attachments
+	  //Think we have one of these?
+	  subpasses[i].colorAttachmentCount = 1;
+	  subpasses[i].pColorAttachments = &color_attachment;
+	  //Attachments used for multisampling color attachments
+	  subpasses[i].pResolveAttachments = NULL;
+	  //Attachment for depth and stencil attachments
+	  subpasses[i].pDepthStencilAttachment = NULL;
+	  //Attachments that are not used by this subpass, but where the data must be preserved
+	  subpasses[i].preserveAttachmentCount = 0;
+	  subpasses[i].pPreserveAttachments = NULL;
+     }
      VkRenderPassCreateInfo render_pass_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
-	  //IMPORTANT TODO: Why is this hardcoded?
-	  .attachmentCount = 2,
+	  //TODO: Check that view_count is correct. Before it was hardcoded
+	  .attachmentCount = view_count,
 	  .pAttachments = attachment_descriptions,
 	  .subpassCount = 1,
-	  .pSubpasses = subpasses,
+	  .pSubpasses = &subpasses[0],
 	  //TODO: Figure out what this does
-	  .dependencyCount = 0,
+	  .dependencyCount = dependency_count,
+	  //TODO: If enable multiview, make this as dependencies
+	  //Otherwise, fails with:
+	  /*VUID-VkRenderPassCreateInfo-pDependencies-parameter(ERROR / SPEC): msgNum: -914873261 - Validation Error: [ VUID-VkRenderPassCreateInfo-pDependencies-parameter ] Object 0: handle = 0x561023e40f50, type = VK_OBJECT_TYPE_DEVICE; | MessageID = 0xc9782453 | vkCreateRenderPass: required parameter pCreateInfo->pDependencies specified as NULL. The Vulkan spec states: If dependencyCount is not 0, pDependencies must be a valid pointer to an array of dependencyCount valid VkSubpassDependency structures (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/html/vkspec.html#VUID-VkRenderPassCreateInfo-pDependencies-parameter)*/
 	  .pDependencies = NULL
      };
+     fprintf(stderr, "use_multiview: %d\n", use_multiview);
      if (use_multiview){
 	  render_pass_createinfo.pNext = &multiview_createinfo;
      }
@@ -2389,9 +2430,17 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Free shaders ("A shader module **can** be destroyed while pipelines created using its shaders are still in use." -- https://www.khronos.org/registry/vulkan/specs/1.2-extensions/man/html/vkDestroyShaderModule.html)
      for (uint32_t i=0; i<shader_count; i++){
 	  //Do not need to check return value as this returns void
-	  vkDestroyShaderModule(vk_wdevice->vk_device, shader_modules[i], NULL);
+	  vkDestroyShaderModule(vk_device, shader_modules[i], NULL);
      }
      time_message("Destroyed shader modules");
+     //Can we free the pipeline layouts too?
+     //Apparently they need to be destroyed and destroying the pipeline before that will error out
+     //Wasn't clear that this even existed in the documentation until the error prompted me to search for it
+     vkDestroyPipelineLayout(vk_device, pipeline_layout, NULL);
+     time_message("Destroyed pipeline layout");
+     //Render pass also gives warning
+     vkDestroyRenderPass(vk_device, render_pass, NULL);
+     time_message("Destroyed render pass");
 
      pthread_exit((void*)0);
 }
