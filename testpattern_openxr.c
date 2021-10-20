@@ -2568,7 +2568,7 @@ int main (int argc, char **argv) {
      VkPipeline* vk_pipelines_ptr = NULL;
 
      //Start threads to load resources
-     pthread_t load_shader_pthread;
+     pthread_t create_graphics_pipeline_pthread;
 
      //Cannot be split into a seperate function that deallocates this array without using malloc to create it
      //Because then all the variables are deleted before our function can read them :P
@@ -2584,7 +2584,7 @@ int main (int argc, char **argv) {
      };
      //So we can use SIGUSR1 to restart the thread without killing it
      signal(SIGUSR1, wake_handler);
-     int return_value = pthread_create(&load_shader_pthread, NULL,
+     int return_value = pthread_create(&create_graphics_pipeline_pthread, NULL,
 				       &create_graphics_pipeline_thread,
 				       (void *)&create_graphics_pipeline_struct);
      if (return_value){
@@ -2598,17 +2598,17 @@ int main (int argc, char **argv) {
      //Todo: Move this (vc_info_wait_threads way down to right before view count is initialised
      wait_threads vc_info_wait_threads = {
 	  .count = 1,
-	  .threads = &load_shader_pthread
+	  .threads = &create_graphics_pipeline_pthread
      };
      
      wait_threads device_wait_threads = {
 	  .count = 1,
-	  .threads = &load_shader_pthread
+	  .threads = &create_graphics_pipeline_pthread
      };
 
      wait_threads session_format_wait_threads = {
 	  .count = 1,
-	  .threads = &load_shader_pthread
+	  .threads = &create_graphics_pipeline_pthread
      };
 
      // We use our device layers twice
@@ -2797,13 +2797,52 @@ int main (int argc, char **argv) {
      vk_command_pool_wrapper vk_cmd_pool_wrap;
      global_closeobjs.vk_device_wrapper[0].cmd_pool_wrapper = &vk_cmd_pool_wrap;
      global_closeobjs.vk_device_wrapper[0].vk_command_pool_wrapper_count = 1;
-     create_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
+     if (create_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap)){
+	  fprintf(stderr, "Failed to create Vulkan command pool");
+	  destroy_openxr_swapchains(&xr_swapchains);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("Created Vulkan command pool");
+     }
      //Create main command buffer
      VkCommandBuffer vk_cmd_buf_arr[1];
      vk_cmd_pool_wrap.cmd_buf = vk_cmd_buf_arr;
      vk_cmd_pool_wrap.cmd_buf_count = 1;
-     allocate_vk_command_buffers_gpu(vk_device_wrapper.vk_device, &vk_cmd_pool_wrap,
-				     0, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1);
+     if (allocate_vk_command_buffers_gpu(vk_device_wrapper.vk_device, &vk_cmd_pool_wrap,
+					 0, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1)){
+	  fprintf(stderr, "Failed to allocate GPU command buffer");
+	  destroy_openxr_swapchains(&xr_swapchains);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("Allocated GPU command buffer");
+     }
+
+     //Join pipeline creation thread
+     void* pthread_retval;
+     pthread_join(create_graphics_pipeline, &pthread_retval);
+     if ((int)pthread_retval){
+	  fprintf(stderr, "create_graphics_pipeline thread returned failure! Exiting unsuccessfully.\n");
+	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
+	  destroy_openxr_swapchains(&xr_swapchains);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("Joined create_graphics_pipeline thread");
+     }
      
      struct time_wrapper frame_time;
      frame_time.time_get_failed = 0;
