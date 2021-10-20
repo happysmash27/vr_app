@@ -2830,7 +2830,7 @@ int main (int argc, char **argv) {
      //Join pipeline creation thread
      void* pthread_retval;
      pthread_join(create_graphics_pipeline_pthread, &pthread_retval);
-     if ((int)pthread_retval){
+     if ((int)(uintptr_t)pthread_retval){
 	  fprintf(stderr, "create_graphics_pipeline thread returned failure! Exiting unsuccessfully.\n");
 	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  destroy_openxr_swapchains(&xr_swapchains);
