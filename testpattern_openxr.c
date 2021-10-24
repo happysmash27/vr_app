@@ -899,7 +899,7 @@ typedef struct xr_swapchains_wrapper {
 } xr_swapchains_wrapper;
 
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				 view_configuration_info* vc_info, int64_t img_format,
+				 view_configuration_info* vc_info, int64_t img_format, unsigned char use_multiview,
 				 xr_swapchains_wrapper *swapchains){
      
      // Return variables
@@ -914,8 +914,10 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //Allocate structures to wrap our swapchain
      //We can do this on the heap because we have a destroy function that already needs to be ran
      //So we will do so, to simplify our code
-     swapchains->count = vc_info->view_count;
-     swapchains->swapchain = malloc(sizeof(xr_swapchain_wrapper)*vc_info->view_count);
+     //TODO: Do it like this other places too
+     //TODO: Check it works well
+     swapchains->count = (vc_info->view_count*use_multiview)+(1-use_multiview);
+     swapchains->swapchain = malloc(sizeof(xr_swapchain_wrapper)*swapchains->count);
      if (swapchains->swapchain == NULL){
 	  perror("Failed to allocate memory to wrap swapchains");
 	  return 1;
@@ -923,7 +925,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      time_message("Allocated swapchains wrapper");
 
      //For each view, create a swapchain
-     for (uint32_t i=0; i<vc_info->view_count; i++){
+     for (uint32_t i=0; i<swapchains->count; i++){
 	  //Set the size of our image
 	  swapchains->swapchain[i].width = vc_info->vcvs[i].recommendedImageRectWidth;
 	  swapchains->swapchain[i].height = vc_info->vcvs[i].recommendedImageRectHeight;
@@ -1785,26 +1787,357 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
+typedef struct vk_framewait_semaphores {
+     VkSemaphore frame_start;
+     VkSemaphore frame_end;
+} vk_framewait_semaphores;
+
+int submit_col_verts(XrSession *xr_session_ptr,
+		     XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+		     struct time_wrapper *frame_time,
+		     vk_device_wrapper *vk_device_wrapper_ptr, VkCommandBuffer vk_cmd_buf,
+		     vk_framewait_semaphores* semaphores, VkSubmitInfo* vk_submit_info, xr_swapchains_wrapper *swapchains){
+     // Return variables
+     XrResult xr_result;
+     VkResult vk_result;
+
+     //Find when our frame should be rendered
+     struct XrFrameWaitInfo xr_frame_wait_info = {
+	  .type = XR_TYPE_FRAME_WAIT_INFO,
+	  .next = NULL
+     };
+
+     struct XrFrameState xr_frame_state = {
+	  .type = XR_TYPE_FRAME_STATE
+     };
+
+     xr_result = xrWaitFrame(*xr_session_ptr, &xr_frame_wait_info, &xr_frame_state);
+
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "get OpenXR frame state");
+	  return 1;
+     }
+
+     XrFrameBeginInfo xr_frame_begin_info = {
+	  .type = XR_TYPE_FRAME_BEGIN_INFO,
+	  .next = NULL
+     };
+
+     xr_result = xrBeginFrame(*xr_session_ptr, &xr_frame_begin_info);
+
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "begin OpenXR frame");
+	  return 1;
+     }
+
+     // Get view number, and views for FOV (and later, to know where to render things from)
+     //TODO: Do we need to do this every time? xrCreateReferenceSpace fails when done too much, so maybe this is not supposed to be ran many times either
+     XrViewLocateInfo xr_view_locate_info = {
+	  .type = XR_TYPE_VIEW_LOCATE_INFO,
+	  .next = NULL,
+	  //TODO: Link with other code
+	  .viewConfigurationType = xr_vct,
+	  .displayTime = xr_frame_state.predictedDisplayTime,
+	  .space = *reference_space_view
+     };
+     XrViewState xr_view_state = {
+	  .type = XR_TYPE_VIEW_STATE
+     };
+     uint32_t xr_view_count;
+     xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
+			       0, &xr_view_count, NULL);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "retrieve OpenXR view count");
+	  return 1;
+     }
+     XrView xr_views[xr_view_count];
+     for (int i=0; i<xr_view_count; i++){
+	  xr_views[i].type = XR_TYPE_VIEW;
+     }
+     xr_result = xrLocateViews(*xr_session_ptr, &xr_view_locate_info, &xr_view_state,
+			       xr_view_count, &xr_view_count, xr_views);
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "retrieve OpenXR views");
+	  return 1;
+     }
+     
+     //Make our projection views and start to render using them as input
+     XrCompositionLayerProjectionView projection_views[xr_view_count];
+     for (uint32_t i=0; i<xr_view_count; i++){
+	  
+	  //We'll wait until later to acquire it, since the next image 
+	  projection_views[i].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+	  projection_views[i].next = NULL;
+	  projection_views[i].pose = xr_views[i].pose;
+	  projection_views[i].fov = xr_views[i].fov;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
+	  //Keep this at 0, I think
+	  //This is the sub image. Pose is already set in `.pose`
+	  projection_views[i].subImage.imageRect.offset.x = 0;
+	  projection_views[i].subImage.imageRect.offset.y = 0;
+	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
+	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
+	  projection_views[i].subImage.imageArrayIndex = i;
+
+	  //Get indexes of swapchain images to acquire
+	  uint32_t swapchain_img_count;
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "retrieve swapchain image number");
+	  }
+	  //There is 1 swapchain image
+	  //We do not need this print function anymore, so commenting out
+	  //fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
+	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "enumerate swapchain images");
+	  }
+
+	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
+               //Start graphics work for this view
+	       //vk_submit_info
+	       
+	       /*render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
+		 &swapchain_imgs[i]);*/
+	       
+	       //Start getting swapchain images to render to
+	       char acquire_swapchains_successful = 0;
+	       uint32_t swapchain_index;
+	       for (uint32_t j=0; j<swapchain_img_count; j++){
+		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain, NULL, &swapchain_index);
+		    if (XR_FAILED(xr_result)){
+			 if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
+			      fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
+			      acquire_swapchains_successful = 1;
+			 } else {
+			      error_openxr_message(xr_result, "acquire swapchain image.");
+			      return 1;
+			 }
+		    }
+	       }
+	       fprintf(stdout, "acquire_swapchain_successful: %d. xr_frame_state.shouldRender: %d. \n",
+		       acquire_swapchains_successful, xr_frame_state.shouldRender);
+	  }
+     }
+     //Next loop to wait for swapchain images to be available and signal semaphore
+     //Even if they render at different times, I don't think we need an extra thread for these loops,
+     //Because OpenXR wants us to submit the frame after both are done.
+     //Would it even effect things if one was earlier than the other?
+     for (uint32_t i=0; i<xr_view_count; i++){
+	  //Wait for swapchain image to be available
+	  struct XrSwapchainImageWaitInfo swapchain_wait_info = {
+	       .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+	       .next = NULL,
+	       .timeout = XR_INFINITE_DURATION
+	  };
+	  time_message("Waiting for swapchain image");
+	  xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain, &swapchain_wait_info);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "run xrWairSwapchainImage");
+	  }
+	  time_message("Finished waiting for swapchain image");
+
+	  //Signal semaphore
+
+     }
+     //Release images after rendering is done
+     for (uint32_t i=0; i<xr_view_count; i++){
+	  //Wait for semaphore that rendering is done
+	  
+	       
+	  //Release image
+	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
+	  
+	  if (swapchains->swapchain[i].static_render){
+	       swapchains->swapchain[i].static_rendered = 1;
+	  }
+     }
+     //Make our projection layer
+     //Put in an array in case we want more sometime later
+     uint32_t projection_layer_count = 1;
+     XrCompositionLayerProjection projection_layers[projection_layer_count];
+     projection_layers[0].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+     projection_layers[0].next = NULL;
+     projection_layers[0].layerFlags = XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+     //TODO Note: Another use of the reference space is actually here
+     projection_layers[0].space = *reference_space_view;
+     projection_layers[0].viewCount = xr_view_count;
+     projection_layers[0].views = projection_views;
+	  
+     //I believe, we only need one layer, and that each sub-display is in a view, rather than layer
+     uint32_t layer_count = projection_layer_count;
+     const XrCompositionLayerBaseHeader* layers[layer_count];
+     for (int i=0; i<projection_layer_count; i++){
+	  layers[i] = (XrCompositionLayerBaseHeader *)&projection_layers[i];
+     }
+
+     //End frame
+     XrFrameEndInfo xr_frame_end_info = {
+	  .type = XR_TYPE_FRAME_END_INFO,
+	  .next = NULL,
+	  .displayTime = xr_frame_state.predictedDisplayTime,//XR frame state tells us when to render it
+	  .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
+	  .layerCount = projection_layer_count,
+	  .layers = (const XrCompositionLayerBaseHeader * const*)&layers
+     };
+
+     xr_result = xrEndFrame(*xr_session_ptr, &xr_frame_end_info);
+
+     if (XR_FAILED(xr_result)){
+	  error_openxr_message(xr_result, "end OpenXR frame");
+	  return 1;
+     }
+
+     //frame_time_message_from(frame_time, "Submitted frame", "previous frame");
+
+     return 0;
+}
+
+int render_col_verts_loop(XrSession *xr_session_ptr,
+			  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+			  struct time_wrapper *frame_time,//Make sure to have pipeline_count pipelines
+			  vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* pipelines,
+                          //Create the framebuffers after the created pipeline:
+			  //https://vulkan-tutorial.com/Drawing_a_triangle/Drawing/Framebuffers
+			  //This is then used to create VkRenderPassBeginInfo
+			  //We have 1 for each swapchain, therefore 1 per view
+			  //TODO: Put col_vert_count in col_verts itself
+			  VkFramebuffer* frame_buffer, uint32_t col_vert_count, col_verts_device* col_verts,
+			  xr_swapchains_wrapper *swapchains, vk_framewait_semaphores* semaphores){
+     //Return variables
+     VkResult vk_result;
+     
+     //Start command buffer
+     if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
+	  //This function has its own error message, so an fprintf is not needed here
+	  return 1;
+     }
+
+     //Record to command buffer
+
+     //Can we do these... not once per render pass?
+     //Surely we can use the same binding for both?
+     //TODO: Make underlying data structure an array too
+     VkBuffer col_vert_buffer[2];
+     VkDeviceSize buf_offsets[2] = {0, 0};
+     col_vert_buffer[0] = col_verts_device->verts.buffer;
+     col_vert_buffer[1] = col_verts_device->cols.buffer;
+     vkCmdBindVertexBuffers(vk_cmd_buf, 0, 2, col_verts_buffer, buf_offsets);
+     
+     uint32_t clear_value_count = 1;
+     VkClearValue clear_values[clear_value_count];
+     for (uint32_t i=0; i<clear_value_count; i++){
+	  //All including alpha are 0
+	  //Since we want to be able to be transparent for AR
+	  for (unsigned char j = 0; j<4; j++){
+	       clear_values[i].color.float32[j] = 0;
+	       clear_values[i].color.int32[j] = 0;
+	       clear_values[i].color.uint32[j] = 0;
+	  }
+	  //Sure, this will be 0 too
+	  clear_values[i].depth = 0;
+	  //TODO: Should I put this as 1, or 0?
+	  clear_values[i].stencil = 0;
+     }
+     uint32_t view_count = swapchains->count;
+     VkRenderPass render_pass[view_count];
+     VkRenderPassBeginInfo render_pass_begininfo[view_count];
+     //WARNING: Currently assumes multiview is disabled
+     //Todo: Make work with multiview
+     for (uint32_t i=0; i<view_count; i++) {
+	  //Create render pass
+	  
+	  //Create render pass bgin info
+	  render_pass_begininfo[i].sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+	  render_pass_begininfo[i].pNext = NULL;
+	  //Yes, these two are not specified as a pointers
+	  //Must be those kinds of properties that is in fact a pointer in themselves
+	  render_pass_begininfo[i].renderPass = render_pass[i];
+	  render_pass_begininfo[i].framebuffer = frame_buffer[i];
+	  render_pass_begininfo[i].renderArea.offset.x = 0;
+	  render_pass_begininfo[i].renderArea.offset.y = 0;
+	  render_pass_begininfo[i].renderArea.extent.width = swapchains->swapchain[i].width;
+	  render_pass_begininfo[i].renderArea.extent.height = swapchains->swapchain[i].height;
+	  render_pass_begininfo[i].clearValueCount = clear_value_count;
+	  render_pass_begininfo[i].pClearValues = clear_values;
+
+	  
+	  //No, we do NOT need two command buffers.
+	  //Both of these passes go in the same command buffer =(⌐■ω■)= !
+	  vkCmdBeginRenderPass(vk_cmd_buf, &render_pass_begininfo[i], NULL, &render_pass[i]);
+	  vkCmdBindPipeline(vk_cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
+	  //Draw once per render pass
+	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
+     }
+
+     //End recording
+     vk_result = vkEndCommandBuffer(vk_cmd_buf);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "end Vulkan command buffer");
+     }
+
+     //Start render loop using command buffer
+     looping = 1;
+     while (looping) {
+	  if (submit_col_verts(xr_session_ptr, xr_vct, reference_space_view,
+			       frame_time, vk_wdevice, vk_cmd_buf,
+			       &coltriangle, swapchains, semaphores)){
+	       fprintf(stderr, "Error: Could not render frame!\n");
+	       return 1;
+	  }
+	  time_message("Rendered frame");
+     }
+
+     //End command buffer
+     vkDestroyBuffer(vk_wdevice->vk_device, vk_cmd_buf);
+}
+
+int render_coltriangle_loop(XrSession *xr_session_ptr,
+			    XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+			    struct time_wrapper *frame_time,//Remember: pipeline_cuont pipelines
+			    vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* vk_pipelines,
+			    xr_swapchains_wrapper *swapchains, vk_framewait_semaphores* semaphores){
+     col_verts_device coltriangle;
+     if (create_coltriangle(vk_wdevice, vk_cmd_buf, &coltriangle)){
+	  fprintf(stderr, "Error: Could not create colour triangle!\n");
+	  return 1;
+     }
+
+     //TODO: Init frame_buffer
+
+     if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
+			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
+			       frame_buffer, 3, coltriangle,
+			       swapchains, semaphores)){
+	  return 1;
+     }
+
+     return 0;
+}
+
 void zero_fill_uint32(size_t count, uint32_t* uints){
      for (size_t i=0; i<count; i++){
 	  uints[i] = 0;
      }
 }
 
-void calculate_needed_pipelines_multiview(uint32_t view_count, char* should_use_multiview, uint32_t* needed_pipelines){
-     *should_use_multiview = 0;
-     if (*should_use_multiview){
-	  *needed_pipelines = 1;
-     } else {
-	  *needed_pipelines = view_count;
-     }
+//This should either be 1, or 0, so it is easily multiplied
+//void calculate_needed_pipelines_multiview(uint32_t view_count, unsigned char* should_use_multiview, uint32_t* needed_pipelines){
+void calculate_needed_pipelines_multiview(uint32_t view_count, unsigned char* use_multiview, uint32_t* needed_images, uint32_t needed_image_layers){
+     should_use_multiview = 0;
+     *use_multiview = should_use_multiview;
+     //If not use multiview, have view_count images, if using, have 1
+     *needed_images = (view_count-(view_count*should_use_multiview))+(should_use_multiview);
+     //If using multiview, have view_count image layers, if not, have 1
+     *needed_image_layers = (should_use_multiview*view_count)+(1-should_use_multiview);
 }
 
 struct create_graphics_pipeline_thread {
      //vc_info_wait_threads
      XrInstance *xr_instance_ptr;
      view_configuration_info* vc_info;
-     char* use_multiview;//Todo: Put this in vc_info?
+     unsigned char* use_multiview;//Todo: Put this in vc_info?
      //device_wait_threads
      //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
      vk_device_wrapper* vk_wdevice_ptr;
@@ -2109,7 +2442,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      uint32_t view_count = vc_info->view_count;
      //We will eventually use view_count to determine whether to enable multiview
      //Our output pipeline array should also be initialised at this point
-     char use_multiview = *(in_struct->use_multiview);
+     unsigned char use_multiview = *(in_struct->use_multiview);
      uint32_t per_pipeline_view_count;
      if (use_multiview){
 	  per_pipeline_view_count = view_count;
@@ -2550,7 +2883,7 @@ int main (int argc, char **argv) {
      //These go at the beginning so we can run our functions which wait for them to be initialised immediately
      XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
-     char use_multiview;
+     unsigned char use_multiview;
      vc_info.initialised = 0;
      vk_device_wrapper vk_device_wrapper = {
 	  .phys_device = VK_NULL_HANDLE,
@@ -2776,7 +3109,7 @@ int main (int argc, char **argv) {
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vc_info, img_format, &xr_swapchains);
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vc_info, img_format, use_multiview, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
@@ -2793,6 +3126,7 @@ int main (int argc, char **argv) {
 	  time_message("OpenXR swapchain initialised");
      }
 
+     //TODO: Move both of these to graphics pipeline init thread
      //Create command pool
      vk_command_pool_wrapper vk_cmd_pool_wrap;
      global_closeobjs.vk_device_wrapper[0].cmd_pool_wrapper = &vk_cmd_pool_wrap;
