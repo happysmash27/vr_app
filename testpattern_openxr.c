@@ -658,11 +658,20 @@ int destroy_openxr_session(XrSession *xr_session_ptr){
      return 0;
 }
 
+typedef struct imgsize{
+     uint32_t width;
+     uint32_t height;
+} imgsize;
+
 typedef struct view_configuration_info {
      unsigned char initialised;
      XrViewConfigurationType xr_vct;
      uint32_t view_count;
      XrViewConfigurationView *vcvs;
+     unsigned char use_multiview;
+     uint32_t image_count;
+     imgsize* image_sizes;
+     uint32_t* image_layers;
 } view_configuration_info;
 
 int begin_openxr_session(XrSession *xr_session_ptr, XrViewConfigurationType xr_vct){
@@ -753,11 +762,6 @@ struct xr_vcv_set{
      uint32_t count;
      //VCV = View Configuration View. Too long to write so shortening it. 
      XrViewConfigurationView *vcvs;
-};
-
-struct imgsize{
-     uint32_t width;
-     uint32_t height;
 };
 
 void set_imgsize_from_vcvs(struct xr_vcv_set* xr_vcv_set, struct imgsize *imgsize){
@@ -898,8 +902,9 @@ typedef struct xr_swapchains_wrapper {
      xr_swapchain_wrapper* swapchain;
 } xr_swapchains_wrapper;
 
+//TODO: Put img_format in view_configuration_info
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				 view_configuration_info* vc_info, int64_t img_format, unsigned char use_multiview,
+				 view_configuration_info* vc_info, int64_t img_format,
 				 xr_swapchains_wrapper *swapchains){
      
      // Return variables
@@ -916,7 +921,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //So we will do so, to simplify our code
      //TODO: Do it like this other places too
      //TODO: Check it works well
-     swapchains->count = (vc_info->view_count*use_multiview)+(1-use_multiview);
+     swapchains->count = vc_info->image_count;
      swapchains->swapchain = malloc(sizeof(xr_swapchain_wrapper)*swapchains->count);
      if (swapchains->swapchain == NULL){
 	  perror("Failed to allocate memory to wrap swapchains");
@@ -927,8 +932,8 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      //For each view, create a swapchain
      for (uint32_t i=0; i<swapchains->count; i++){
 	  //Set the size of our image
-	  swapchains->swapchain[i].width = vc_info->vcvs[i].recommendedImageRectWidth;
-	  swapchains->swapchain[i].height = vc_info->vcvs[i].recommendedImageRectHeight;
+	  swapchains->swapchain[i].width = vc_info->image_sizes[i].width;
+	  swapchains->swapchain[i].height = vc_info->image_sizes[i].height;
 
 	  struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	       .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
@@ -945,7 +950,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .width = swapchains->swapchain[i].width,
 	       .height = swapchains->swapchain[i].height,
 	       .faceCount = 1,
-	       .arraySize = vc_info->view_count,
+	       .arraySize = vc_info->image_layers[i],
 	       .mipCount = 1
 	  };
 	  swapchains->swapchain[i].static_render = 1;
@@ -2122,22 +2127,80 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
      }
 }
 
+void get_multiview_image_count(view_configuration_info* vc_info){
+     uint32_t view_count = vc_info->view_count;
+     XrViewConfigurationView* vcvs = vc_info->vcvs;
+     uint32_t widths[view_count];
+     uint32_t heights[view_count];
+     uint32_t resolution_count = 0;
+     for (uint32_t i = 0; i<view_count; i++){
+	  unsigned char found_match = 0;
+	  for (uint32_t j = 0; j<resolution_count&&!found_match; j++){
+	       if (vcvs[i].recommendedImageRectWidth == widths[j] && vcvs[i].recommendedImageRectHeight == heights[j]){
+		    found_match = 1;
+	       }
+	  }
+	  if (!found_match){
+	       resolution_count++;
+	  }
+     }
+     vc_info->image_count = resolution_count;
+}
+
+//Warning: vc_info->needed_image_sizes[] and vc_info->needed_image_layers[] both must be at least resolution_count long
+void fill_multiview_image_counts(view_configuration_info* vc_info){
+     uint32_t image_count = vc_info->image_count;
+     XrViewConfigurationView* vcvs = vc_info->vcvs;
+     imgsize* imgsizes = vc_info->image_sizes;
+     uint32_t* image_layers = vc_info->image_layers;
+     uint32_t resolutions_added = 0;
+     for (uint32_t i=0; i<image_count; i++){
+	  unsigned char found_match = 0;
+	  uint32_t width = 0;
+	  uint32_t height = 0;
+	  for (uint32_t j=0; j<resolutions_added&&!found_match; j++){
+	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
+		    fount_match = 1;
+	       }
+	  }
+	  if (!found_match){
+	       imgsizes[resolutions_added].width = vcvs[i].recommendedImageRectWidth;
+	       imgsizes[resolutions_added].height = vcvs[i].recommendedImageRectWidth;
+	       resolutions_added++;
+	  }
+	  image_layers[resolutions_added]++;
+     }
+}
+
+void one_fill_vcinfo_image_counts(view_configuration_info* vc_info){
+     uint32_t image_count = vc_info->image_count;
+     imgsize* image_sizes = vc_info->image_sizes;
+     uint32_t* image_layers = vc_info->image_layers;
+     for (uint32_t i=0; i<image_count; i++){
+	  image_sizes[i].width = vcvs[i].recommendedImageRectWidth;
+	  image_sizes[i].height = vcvs[i].recommendedImageRectHeight;
+	  image_layers[i] = 1;
+     }
+}
+	  
+
 //This should either be 1, or 0, so it is easily multiplied
-//void calculate_needed_pipelines_multiview(uint32_t view_count, unsigned char* should_use_multiview, uint32_t* needed_pipelines){
-void calculate_needed_pipelines_multiview(uint32_t view_count, unsigned char* use_multiview, uint32_t* needed_images, uint32_t needed_image_layers){
-     should_use_multiview = 0;
-     *use_multiview = should_use_multiview;
-     //If not use multiview, have view_count images, if using, have 1
-     *needed_images = (view_count-(view_count*should_use_multiview))+(should_use_multiview);
-     //If using multiview, have view_count image layers, if not, have 1
-     *needed_image_layers = (should_use_multiview*view_count)+(1-should_use_multiview);
+void vc_info_init_use_multiview(view_configuration_info* vc_info){
+     uint32_t image_count = vc_info->image_count;
+     uint32_t* image_layers = vc_info->image_layers;
+     for (uint32_t i=0; i<image_count; i++){
+	  if (image_layers[i]>1){
+	       vc_info->use_multiview = 1;
+	       return;
+	  }
+     }
+     vc_info->use_multiview = 0;
 }
 
 struct create_graphics_pipeline_thread {
      //vc_info_wait_threads
      XrInstance *xr_instance_ptr;
      view_configuration_info* vc_info;
-     unsigned char* use_multiview;//Todo: Put this in vc_info?
      //device_wait_threads
      //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
      vk_device_wrapper* vk_wdevice_ptr;
@@ -2442,7 +2505,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      uint32_t view_count = vc_info->view_count;
      //We will eventually use view_count to determine whether to enable multiview
      //Our output pipeline array should also be initialised at this point
-     unsigned char use_multiview = *(in_struct->use_multiview);
+     unsigned char use_multiview = vc_info->use_multiview;
      uint32_t per_pipeline_view_count;
      if (use_multiview){
 	  per_pipeline_view_count = view_count;
@@ -2880,10 +2943,11 @@ int main (int argc, char **argv) {
      //global_engine_name = ENGINE_NAME;
      //global_engine_version = ENGINE_VERSION;
 
+     unsigned char multiview_override = 0;
+
      //These go at the beginning so we can run our functions which wait for them to be initialised immediately
      XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
-     unsigned char use_multiview;
      vc_info.initialised = 0;
      vk_device_wrapper vk_device_wrapper = {
 	  .phys_device = VK_NULL_HANDLE,
@@ -2908,7 +2972,6 @@ int main (int argc, char **argv) {
      struct create_graphics_pipeline_thread create_graphics_pipeline_struct = {
 	  .xr_instance_ptr = &xr_instance,
 	  .vc_info = &vc_info,
-	  .use_multiview = &use_multiview,
 	  .vk_wdevice_ptr = &vk_device_wrapper,
 	  .xr_session_ptr = &xr_session,
 	  .img_format = &img_format,
@@ -3009,16 +3072,43 @@ int main (int argc, char **argv) {
      }
      time_message("Retrieved view configuration views");
 
+     
+     if (multiview_override != 0){
+	  get_multiview_image_count(&vc_info);
+     } else {
+	  vc_info.image_count = vc_info.view_count;
+     }
+     imgsize img_sizes_array[vc_info.image_count];
+     vc_info.image_sizes = img_sizes_array;
+     uint32_t image_layercount_array[vc_info.image_count];
+     vc_info.image_layers = image_layercount_array;
+     
+     if (multiview_override != 0){
+	  fill_multiview_image_counts(&vc_info);
+     } else {
+	  one_fill_vcinfo_image_counts(&vc_info);
+     }
+
+     vc_info_init_use_multiview(&vc_info);
+
+     if (vc_info.use_multiview){
+	  time_message("vc_info using multiview");
+     } else {
+	  time_message("vc_info is set to not use multiview");
+     }
+     
+
      //TODO: What a mess of variables
-     //Fix inconsistency between location of vk_pipelines for pipeline creation thread and vk_pipeline_count
-     uint32_t pipeline_count_tmp;
-     calculate_needed_pipelines_multiview(vc_info.view_count, &use_multiview, &pipeline_count_tmp);
-     VkPipeline vk_pipelines[pipeline_count_tmp];
-     for (uint32_t i=0; i<pipeline_count_tmp; i++){
-	  vk_pipelines[i] = VK_NULL_HANDLE;
+     //Fix inconsistency between location of vk_pipelines for pipeline creation thread and vk_pipeline_coun
+     VkPipeline vk_pipelines[vc_info.image_count];
+     {
+	  uint32_t pipeline_count = vc_info.image_count;
+	  for (uint32_t i=0; i<pipeline_count; i++){
+	       vk_pipelines[i] = VK_NULL_HANDLE;
+	  }
      }
      vk_device_wrapper.vk_pipelines = vk_pipelines_ptr = vk_pipelines;
-     vk_device_wrapper.vk_pipeline_count = pipeline_count_tmp;
+     vk_device_wrapper.vk_pipeline_count = vc_info.image_count;
      
      vc_info.initialised = 1;
      time_message("View configuration info retrieved");
@@ -3109,7 +3199,7 @@ int main (int argc, char **argv) {
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vc_info, img_format, use_multiview, &xr_swapchains);
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vc_info, img_format, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
