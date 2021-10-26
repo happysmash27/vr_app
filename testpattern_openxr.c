@@ -601,6 +601,9 @@ int destroy_vulkan_wdevice(vk_device_wrapper *vk_device_wrapper_ptr){
      free(vk_device_wrapper_ptr->vk_queue_list.queueIndex);
      free(vk_device_wrapper_ptr->vk_queue_list.queue);
      destroy_wvk_pipelines(vk_device_wrapper_ptr);
+     //Could potentially help make sure things are clean?
+     //TODO: Check this
+     vkDeviceWaitIdle(vk_device_wrapper_ptr->vk_device);
      vkDestroyDevice(vk_device_wrapper_ptr->vk_device, NULL);
      return 0;
 }
@@ -887,14 +890,18 @@ int check_openxr_format(struct xr_formats *available_formats, int64_t check_form
      return 1;
 }
 
+//TODO: Merge this information with vc_info
 typedef struct xr_swapchain_wrapper {
      uint32_t width;
      uint32_t height;
+     uint32_t layers;
      unsigned initialised :1;
      unsigned static_render :1;
      unsigned static_rendered :1;
      unsigned :0;
-     XrSwapchain swapchain;
+     XrSwapchain swapchain_xr;
+     VkSurfaceKHR vk_swapchain_surface;
+     VkSwapchainKHR swapchain_vk;
 } xr_swapchain_wrapper;
 
 typedef struct xr_swapchains_wrapper {
@@ -909,6 +916,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      
      // Return variables
      XrResult xr_result;
+     VkResult vk_result;
 
      //Get views... here, I think?
      //We will have to add more variables as input, unfortunately, but I see no other function that gets width
@@ -955,7 +963,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	  };
 	  swapchains->swapchain[i].static_render = 1;
 
-	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, &(swapchains->swapchain[i].swapchain));
+	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, &(swapchains->swapchain[i].swapchain_xr));
 
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "initialise OpenXR swapchain %d", i);
@@ -979,7 +987,7 @@ int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
      //Test this in the future; edge conditions are very unlikely to be met so could be cause for bugs
      for (uint32_t i=0; i<swapchains->count && swapchains->swapchain[i].initialised; i++){
 	  fprintf(stderr, "Destroying OpenXR swapchain %d... \n", i);
-	  xr_result = xrDestroySwapchain(swapchains->swapchain[i].swapchain);
+	  xr_result = xrDestroySwapchain(swapchains->swapchain[i].swapchain_xr);
 	  
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "close OpenXR swapchain");
@@ -1685,7 +1693,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  projection_views[i].next = NULL;
 	  projection_views[i].pose = xr_views[i].pose;
 	  projection_views[i].fov = xr_views[i].fov;
-	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain_xr;
 	  projection_views[i].subImage.imageRect.offset.x = 0;
 	  projection_views[i].subImage.imageRect.offset.y = 0;
 	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
@@ -1694,7 +1702,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 
 	  //Get indexes of swapchain images to acquire
 	  uint32_t swapchain_img_count;
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, &swapchain_img_count, NULL);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
@@ -1702,7 +1710,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	  //We do not need this print function anymore, so commenting out
 	  //fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
 	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "enumerate swapchain images");
 	  }
@@ -1712,7 +1720,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
 	       for (uint32_t j=0; j<swapchain_img_count; j++){
-		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain, NULL, &swapchain_index);
+		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL, &swapchain_index);
 		    if (XR_FAILED(xr_result)){
 			 if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
 			      fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
@@ -1733,7 +1741,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 		    .timeout = XR_INFINITE_DURATION
 	       };
 	       time_message("Waiting for swapchain image");
-	       xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain, &swapchain_wait_info);
+	       xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain_xr, &swapchain_wait_info);
 	       if (XR_FAILED(xr_result)){
 		    error_openxr_message(xr_result, "run xrWairSwapchainImage");
 	       }
@@ -1744,7 +1752,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 		 &swapchain_imgs[i]);*/
 
 	       //Release image
-	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
+	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
 
 	       if (swapchains->swapchain[i].static_render){
 		    swapchains->swapchain[i].static_rendered = 1;
@@ -1792,16 +1800,36 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
      return 0;
 }
 
-typedef struct vk_framewait_semaphores {
-     VkSemaphore frame_start;
-     VkSemaphore frame_end;
-} vk_framewait_semaphores;
+typedef struct vk_framewait {
+     //Should be timeline semaphore
+     //Seems to be most likely to be fastest way to signal...
+     //We could submit a new queue that is empty, but even with it not being one bit, wouldn't this be faster?
+     //hello_xr seems to only bother starting the rendering at all after the image has already been acquired.
+     //Edit: TODO: Do this AFTER we have a functioning program
+     //VkSemaphore frame_output_ready;
+     //VkSemaphore frame_end;
+     VkFence frame_rendered;
+} vk_framewait;
 
-int submit_col_verts(XrSession *xr_session_ptr,
-		     XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
-		     struct time_wrapper *frame_time,
-		     vk_device_wrapper *vk_device_wrapper_ptr, VkCommandBuffer vk_cmd_buf,
-		     vk_framewait_semaphores* semaphores, VkSubmitInfo* vk_submit_info, xr_swapchains_wrapper *swapchains){
+int init_vk_framewait(vk_framewait* framewait){
+     /*VkSemaphoreCreateInfo semaphore_createinfo = {
+	  .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+	  };*/
+     //TODO
+}
+
+int destroy_vk_framewait(vk_framewait* framewait){
+     //TODO
+}
+
+int submit_render(XrSession *xr_session_ptr,
+		  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+		  struct time_wrapper *frame_time,
+		  vk_device_wrapper *vk_device_wrapper_ptr,
+		  vk_framewait* sync_info, VkQueue queue,
+		  uint32_t num_submit_infos, VkSubmitInfo* vk_submit_info, xr_swapchains_wrapper *swapchains){
      // Return variables
      XrResult xr_result;
      VkResult vk_result;
@@ -1875,7 +1903,7 @@ int submit_col_verts(XrSession *xr_session_ptr,
 	  projection_views[i].next = NULL;
 	  projection_views[i].pose = xr_views[i].pose;
 	  projection_views[i].fov = xr_views[i].fov;
-	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain;
+	  projection_views[i].subImage.swapchain = swapchains->swapchain[i].swapchain_xr;
 	  //Keep this at 0, I think
 	  //This is the sub image. Pose is already set in `.pose`
 	  projection_views[i].subImage.imageRect.offset.x = 0;
@@ -1886,22 +1914,23 @@ int submit_col_verts(XrSession *xr_session_ptr,
 
 	  //Get indexes of swapchain images to acquire
 	  uint32_t swapchain_img_count;
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, 0, &swapchain_img_count, NULL);
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, &swapchain_img_count, NULL);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
-	  //There is 1 swapchain image
+	  //There is 1 swapchain image. Edit: Probably will be 2 if we only have 1 swapchain. 
 	  //We do not need this print function anymore, so commenting out
 	  //fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
 	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  //TODO: Spec says they should always be identical. Only do this once? 
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "enumerate swapchain images");
 	  }
 
 	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
-               //Start graphics work for this view
-	       //vk_submit_info
+               //TODO: Start graphics work for this view
+	       //vk_result = vkQueueSubmit(
 	       
 	       /*render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
 		 &swapchain_imgs[i]);*/
@@ -1910,7 +1939,7 @@ int submit_col_verts(XrSession *xr_session_ptr,
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
 	       for (uint32_t j=0; j<swapchain_img_count; j++){
-		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain, NULL, &swapchain_index);
+		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL, &swapchain_index);
 		    if (XR_FAILED(xr_result)){
 			 if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
 			      fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
@@ -1937,22 +1966,33 @@ int submit_col_verts(XrSession *xr_session_ptr,
 	       .timeout = XR_INFINITE_DURATION
 	  };
 	  time_message("Waiting for swapchain image");
-	  xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain, &swapchain_wait_info);
+	  xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain_xr, &swapchain_wait_info);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "run xrWairSwapchainImage");
 	  }
 	  time_message("Finished waiting for swapchain image");
 
+	  //TODO: Start queue submission earlier, and here
 	  //Signal semaphore
-
+	  //here
+	  //For now:
+	  vk_result = vkQueueSubmit(queue, num_submit_infos, vk_submit_info, sync_info->frame_rendered);
+	  
      }
      //Release images after rendering is done
      for (uint32_t i=0; i<xr_view_count; i++){
-	  //Wait for semaphore that rendering is done
-	  
+	  //Wait for fence that rendering is done
+	  //TODO: Split this into another thread so multiple frames can be in-flight
+	  //Limit for frames in-flight should be however many pipeline stages we have
+	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
+	  uint64_t max_wait_time = UINT64_MAX;
+	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
+	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %d\n", max_wait_time);
+	       return 1;
+	  }
 	       
 	  //Release image
-	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain, NULL);
+	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
 	  
 	  if (swapchains->swapchain[i].static_render){
 	       swapchains->swapchain[i].static_rendered = 1;
@@ -2074,6 +2114,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  vkCmdBindPipeline(vk_cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
 	  //Draw once per render pass
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
+	  vkCmdEndRenderPass(vk_cmd_buf);
      }
 
      //End recording
@@ -2085,7 +2126,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      //Start render loop using command buffer
      looping = 1;
      while (looping) {
-	  if (submit_col_verts(xr_session_ptr, xr_vct, reference_space_view,
+	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
 			       frame_time, vk_wdevice, vk_cmd_buf,
 			       &coltriangle, swapchains, semaphores)){
 	       fprintf(stderr, "Error: Could not render frame!\n");
