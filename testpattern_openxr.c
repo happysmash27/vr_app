@@ -413,7 +413,7 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 
 typedef struct vk_queue_list {
      int count;
-     int graphics_queue_index;
+     uint32_t graphics_queue_index;
      uint32_t *queueFamilyIndex;
      uint32_t *queueIndex;
      VkQueue *queue;
@@ -564,8 +564,8 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  vk_device_wrapper_ptr->vk_queue_list.queueIndex[i] = i;
 	  
 	  vkGetDeviceQueue(vk_device_wrapper_ptr->vk_device,
-				       vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[i], i,
-				       &(vk_device_wrapper_ptr->vk_queue_list.queue[i]));
+			   vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[i], i,
+			   &(vk_device_wrapper_ptr->vk_queue_list.queue[i]));
      }
 
      // Return 0
@@ -900,8 +900,7 @@ typedef struct xr_swapchain_wrapper {
      unsigned static_rendered :1;
      unsigned :0;
      XrSwapchain swapchain_xr;
-     VkSurfaceKHR vk_swapchain_surface;
-     VkSwapchainKHR swapchain_vk;
+     VkFramebuffer framebuffer_vk;
 } xr_swapchain_wrapper;
 
 typedef struct xr_swapchains_wrapper {
@@ -911,6 +910,7 @@ typedef struct xr_swapchains_wrapper {
 
 //TODO: Put img_format in view_configuration_info
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+				 vk_device_wrapper* vk_wdevice,
 				 view_configuration_info* vc_info, int64_t img_format,
 				 xr_swapchains_wrapper *swapchains){
      
@@ -918,18 +918,12 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      XrResult xr_result;
      VkResult vk_result;
 
-     //Get views... here, I think?
-     //We will have to add more variables as input, unfortunately, but I see no other function that gets width
-     //CHANGED CODE HERE
-
-     
-
      //Allocate structures to wrap our swapchain
      //We can do this on the heap because we have a destroy function that already needs to be ran
      //So we will do so, to simplify our code
      //TODO: Do it like this other places too
      //TODO: Check it works well
-     swapchains->count = vc_info->image_count;
+     uint32_t swapchain_count = swapchains->count = vc_info->image_count;
      swapchains->swapchain = malloc(sizeof(xr_swapchain_wrapper)*swapchains->count);
      if (swapchains->swapchain == NULL){
 	  perror("Failed to allocate memory to wrap swapchains");
@@ -938,7 +932,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      time_message("Allocated swapchains wrapper");
 
      //For each view, create a swapchain
-     for (uint32_t i=0; i<swapchains->count; i++){
+     for (uint32_t i=0; i<swapchain_count; i++){
 	  //Set the size of our image
 	  swapchains->swapchain[i].width = vc_info->image_sizes[i].width;
 	  swapchains->swapchain[i].height = vc_info->image_sizes[i].height;
@@ -971,6 +965,73 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	  }
 	  swapchains->swapchain[i].initialised = 1;
 	  time_message("Initialised swapchain %d", i);
+
+	  //Use swapchain to initialise VkImages
+	  //Get indexes of swapchain images to acquire
+	  uint32_t swapchain_img_count;
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, &swapchain_img_count, NULL);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "retrieve swapchain image number");
+	  }
+	  //Should be 1 swapchain image per multiview layer
+	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+	  //TODO: Spec says they should always be identical. Only do this once? 
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "enumerate swapchain images");
+	  }
+
+	  //Image views for each image
+	  VkImageView image_view_attachments[swapchain_img_count];
+	  VkImageViewCreateInfo image_view_createinfo = {
+	       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+	       .pNext = NULL,
+	       .flags = 0,
+	       .image = VK_NULL_HANDLE,
+	       .viewType = VK_IMAGE_VIEW_TYPE_2D,
+	       .format = img_format,
+	       .components = {
+		    .r = VK_COMPONENT_SWIZZLE_R,
+		    .g = VK_COMPONENT_SWIZZLE_G,
+		    .b = VK_COMPONENT_SWIZZLE_B,
+		    .a = VK_COMPONENT_SWIZZLE_A
+	       },
+	       .subresourceRange = {
+		    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		    //There is one mipmap, right?
+		    .baseMipLevel = 0,
+		    .levelCount = 1,
+		    .baseArrayLayer = 0,
+		    .layerCount = 1
+	       }
+	  }
+	  for (uint32_t j = 0; j<swapchain_img_count; j++){
+	       image_view_attachments[j].image = swapchain_imgs[j].image;
+	       vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
+	       if (vk_result<0){
+		    error_vulkan_message(vk_result, "create Vulkan image view %d for swapchain %d", j, i);
+		    return 1;
+	       }
+	  }
+
+	  //Framebuffer for this swapchain
+	  VkFramebufferCreateInfo framebuffer_creatinfo = {
+	       .sType = NULL,
+	       .pNext = NULL,
+	       .flags = NULL,
+	       .renderPass = NULL,
+	       .attachmentCount = swapchain_img_count,
+	       .pAttachments = image_view_attachments,
+	       .width = swapchains->swapchain[i].width,
+	       .height = swapchains->swapchain[i].height,
+	       .layers = swapchain_img_count//TODO: wait what?? Hmm, but... should I have 1 attachment, how?
+	       //TODO: Figure out how to properly create attachments for multiview
+	  };
+	  vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, framebuffer_createinfo, NULL, swapchains->swapchain[i].framebuffer_vk);
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
+	       return 1;
+	  }
      }
 
      return 0;
@@ -1811,24 +1872,40 @@ typedef struct vk_framewait {
      VkFence frame_rendered;
 } vk_framewait;
 
-int init_vk_framewait(vk_framewait* framewait){
+//TODO: Just pass vk_device directly? 
+int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
+     // Return variables
+     VkResult vk_result;
+     
+     //TODO: Semaphores
      /*VkSemaphoreCreateInfo semaphore_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0
-	  };*/
-     //TODO
+     };*/
+
+     VkFenceCreateInfo unsignaled_fence_createinfo = {
+	  .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+     }
+     vk_result = vkCreateFence(vk_wdevice->vk_device, unsignaled_fence_createinfo, NULL, &framewait->frame_rendered);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create Vulkan fence");
+	  return 1;
+     }
 }
 
-int destroy_vk_framewait(vk_framewait* framewait){
-     //TODO
+int destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
+     //TODO: Semaphores
+     vkDestroyFence(vk_wdevice->vk_device, framewait->frame_rendered, NULL);
 }
 
 int submit_render(XrSession *xr_session_ptr,
 		  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 		  struct time_wrapper *frame_time,
 		  vk_device_wrapper *vk_device_wrapper_ptr,
-		  vk_framewait* sync_info, VkQueue queue,
+		  vk_framewait* sync_info, uint32_t render_queue_index,
 		  uint32_t num_submit_infos, VkSubmitInfo* vk_submit_info, xr_swapchains_wrapper *swapchains){
      // Return variables
      XrResult xr_result;
@@ -1912,22 +1989,6 @@ int submit_render(XrSession *xr_session_ptr,
 	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
 	  projection_views[i].subImage.imageArrayIndex = i;
 
-	  //Get indexes of swapchain images to acquire
-	  uint32_t swapchain_img_count;
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, &swapchain_img_count, NULL);
-	  if (XR_FAILED(xr_result)){
-	       error_openxr_message(xr_result, "retrieve swapchain image number");
-	  }
-	  //There is 1 swapchain image. Edit: Probably will be 2 if we only have 1 swapchain. 
-	  //We do not need this print function anymore, so commenting out
-	  //fprintf(stderr, "Swapchain image count: %d\n", swapchain_img_count);
-	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
-	  //TODO: Spec says they should always be identical. Only do this once? 
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
-	  if (XR_FAILED(xr_result)){
-	       error_openxr_message(xr_result, "enumerate swapchain images");
-	  }
-
 	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
                //TODO: Start graphics work for this view
 	       //vk_result = vkQueueSubmit(
@@ -1976,8 +2037,10 @@ int submit_render(XrSession *xr_session_ptr,
 	  //Signal semaphore
 	  //here
 	  //For now:
-	  vk_result = vkQueueSubmit(queue, num_submit_infos, vk_submit_info, sync_info->frame_rendered);
-	  
+	  vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered);
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "submit command buffer to graphics queue");
+	  }
      }
      //Release images after rendering is done
      for (uint32_t i=0; i<xr_view_count; i++){
@@ -2048,10 +2111,17 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 			  //This is then used to create VkRenderPassBeginInfo
 			  //We have 1 for each swapchain, therefore 1 per view
 			  //TODO: Put col_vert_count in col_verts itself
-			  VkFramebuffer* frame_buffer, uint32_t col_vert_count, col_verts_device* col_verts,
-			  xr_swapchains_wrapper *swapchains, vk_framewait_semaphores* semaphores){
+			  uint32_t col_vert_count, col_verts_device* col_verts,
+			  xr_swapchains_wrapper *swapchains, vk_framewait* framewait){
      //Return variables
      VkResult vk_result;
+
+     //TODO: Make this not hardcoded
+     uint32_t render_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
+
+     //Get VkImage
+
+     //Create framebuffer from VkImage
      
      //Start command buffer
      if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
@@ -2099,7 +2169,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  //Yes, these two are not specified as a pointers
 	  //Must be those kinds of properties that is in fact a pointer in themselves
 	  render_pass_begininfo[i].renderPass = render_pass[i];
-	  render_pass_begininfo[i].framebuffer = frame_buffer[i];
+	  render_pass_begininfo[i].framebuffer = swapchains->swapchain[i].framebuffer_vk;
 	  render_pass_begininfo[i].renderArea.offset.x = 0;
 	  render_pass_begininfo[i].renderArea.offset.y = 0;
 	  render_pass_begininfo[i].renderArea.extent.width = swapchains->swapchain[i].width;
@@ -2123,12 +2193,26 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  error_vulkan_message(vk_result, "end Vulkan command buffer");
      }
 
+     VkSubmitInfo col_verts_submit_info = {
+	  .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+	  .pNext = NULL,
+	  //TODO: Wait semaphores? Or, maybe we'll just use events?
+	  .WaitSemaphoreCount = 0,
+	  .pWaitSemaphores = NULL,
+	  .PWaitDstStageMask = NULL,
+	  .commandBufferCount = 1,
+	  .pCommandBuffers = &vk_cmd_buf,
+	  .signalSemaphoreCount = 0,
+	  .pSignalSemaphores = NULL
+     };
+
      //Start render loop using command buffer
      looping = 1;
-     while (looping) {
+     while (looping) {)*/
 	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
-			       frame_time, vk_wdevice, vk_cmd_buf,
-			       &coltriangle, swapchains, semaphores)){
+			    frame_time, vk_wdevice,
+			    framewait, render_queue_index,
+			    1, &col_verts_submit_info, swapchains)){
 	       fprintf(stderr, "Error: Could not render frame!\n");
 	       return 1;
 	  }
@@ -2142,20 +2226,18 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 int render_coltriangle_loop(XrSession *xr_session_ptr,
 			    XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			    struct time_wrapper *frame_time,//Remember: pipeline_cuont pipelines
-			    vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* vk_pipelines,
-			    xr_swapchains_wrapper *swapchains, vk_framewait_semaphores* semaphores){
+			    vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf,
+			    VkPipeline* vk_pipelines,
+			    xr_swapchains_wrapper *swapchains, vk_framewait* framewait){
      col_verts_device coltriangle;
      if (create_coltriangle(vk_wdevice, vk_cmd_buf, &coltriangle)){
 	  fprintf(stderr, "Error: Could not create colour triangle!\n");
 	  return 1;
      }
 
-     //TODO: Init frame_buffer
-
      if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
 			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
-			       frame_buffer, 3, coltriangle,
-			       swapchains, semaphores)){
+			       3, coltriangle, swapchains, framewait)){
 	  return 1;
      }
 
@@ -2990,6 +3072,7 @@ int main (int argc, char **argv) {
      XrInstance xr_instance = XR_NULL_HANDLE;
      view_configuration_info vc_info;
      vc_info.initialised = 0;
+     //TODO: Rename to vk_wdevice globally
      vk_device_wrapper vk_device_wrapper = {
 	  .phys_device = VK_NULL_HANDLE,
 	  .vk_device = VK_NULL_HANDLE,
@@ -3240,7 +3323,7 @@ int main (int argc, char **argv) {
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vc_info, img_format, &xr_swapchains);
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
@@ -3312,16 +3395,29 @@ int main (int argc, char **argv) {
      struct time_wrapper frame_time;
      frame_time.time_get_failed = 0;
      init_time_wrapper(&frame_time);
-     
-     looping = 1;
-     /*while (looping) {
-	  //Process events. 
-	  submit_colour_pattern_xr_vk(&xr_session, xr_vct, &reference_space_view,
-				      &frame_time, &vk_device_wrapper, vk_cmd_pool_wrap.cmd_buf[0], &xr_swapchains);
-	  //time_message("Rendered frame");
-     }*/
+
+     vk_framewait framewait[1];
+     init_vk_framewait(&vk_device_wrapper, &framewait[0]);
+     if(render_coltriangle_loop(&xr_session,
+			        vc_info.xr_vct, &reference_space_view,
+			        &frame_time,//TODO: Selection of which buffer to use from array
+				&vk_device_wrapper, vk_cmd_buf_arr[0],
+				//Remember: swapchains->count pipelines
+				//TODO: Oh dear oh dear please unify this count being in 3 places at once!
+				vk_pipelines_ptr, &xr_swapchains, &framewait[0])){
+	  fprintf(stderr, "render_coltriangle_loop() failed!");
+	  destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
+	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
+	  destroy_openxr_swapchains(&xr_swapchains);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+     }
 
      // Clean up
+     destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
      destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      destroy_openxr_swapchains(&xr_swapchains);
      close_openxr_session(&xr_session);
