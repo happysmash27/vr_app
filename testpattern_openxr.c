@@ -1016,7 +1016,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	  }
 
 	  //Framebuffer for this swapchain
-	  VkFramebufferCreateInfo framebuffer_creatinfo = {
+	  VkFramebufferCreateInfo framebuffer_createinfo = {
 	       .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
 	       .pNext = NULL,
 	       .flags = 0,
@@ -1028,7 +1028,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .layers = swapchain_img_count//TODO: wait what?? Hmm, but... should I have 1 attachment, how?
 	       //TODO: Figure out how to properly create attachments for multiview
 	  };
-	  vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, framebuffer_createinfo, NULL, swapchains->swapchain[i].framebuffer_vk);
+	  vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk);
 	  if (vk_result<0){
 	       error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
 	       return 1;
@@ -1889,15 +1889,17 @@ int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
 	  .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0
-     }
-     vk_result = vkCreateFence(vk_wdevice->vk_device, unsignaled_fence_createinfo, NULL, &framewait->frame_rendered);
+     };
+     vk_result = vkCreateFence(vk_wdevice->vk_device, &unsignaled_fence_createinfo, NULL, &framewait->frame_rendered);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "create Vulkan fence");
 	  return 1;
      }
+
+     return 0;
 }
 
-int destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
+void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
      //TODO: Semaphores
      vkDestroyFence(vk_wdevice->vk_device, framewait->frame_rendered, NULL);
 }
@@ -1905,7 +1907,7 @@ int destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait)
 int submit_render(XrSession *xr_session_ptr,
 		  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 		  struct time_wrapper *frame_time,
-		  vk_device_wrapper *vk_device_wrapper_ptr,
+		  vk_device_wrapper *vk_wdevice,
 		  vk_framewait* sync_info, uint32_t render_queue_index,
 		  uint32_t num_submit_infos, VkSubmitInfo* vk_submit_info, xr_swapchains_wrapper *swapchains){
      // Return variables
@@ -1994,12 +1996,15 @@ int submit_render(XrSession *xr_session_ptr,
                //TODO: Start graphics work for this view
 	       //vk_result = vkQueueSubmit(
 	       
-	       /*render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_device_wrapper_ptr, vk_cmd_buf,
+	       /*render_colour_pattern_projection_cpu_vk(&projection_views[i], vk_wdevice, vk_cmd_buf,
 		 &swapchain_imgs[i]);*/
 	       
 	       //Start getting swapchain images to render to
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
+	       //TODO: Ensure that this works
+	       uint32_t swapchain_img_count = swapchains->swapchain[i].layers;
+	       fprintf(stderr, "Number of layers for swapchain %u: %u\n", i, swapchain_img_count);
 	       for (uint32_t j=0; j<swapchain_img_count; j++){
 		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL, &swapchain_index);
 		    if (XR_FAILED(xr_result)){
@@ -2051,7 +2056,7 @@ int submit_render(XrSession *xr_session_ptr,
 	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
 	  uint64_t max_wait_time = UINT64_MAX;
 	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
-	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %d\n", max_wait_time);
+	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
 	       return 1;
 	  }
 	       
@@ -2135,10 +2140,10 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      //Can we do these... not once per render pass?
      //Surely we can use the same binding for both?
      //TODO: Make underlying data structure an array too
-     VkBuffer col_vert_buffer[2];
-     VkDeviceSize buf_offsets[2] = {0, 0};
-     col_vert_buffer[0] = col_verts_device->verts.buffer;
-     col_vert_buffer[1] = col_verts_device->cols.buffer;
+     VkBuffer col_verts_buffer[2];
+     VkDeviceSize buf_offsets[2] = {0};
+     col_verts_buffer[0] = col_verts->verts.buffer;
+     col_verts_buffer[1] = col_verts->cols.buffer;
      vkCmdBindVertexBuffers(vk_cmd_buf, 0, 2, col_verts_buffer, buf_offsets);
      
      uint32_t clear_value_count = 1;
@@ -2152,12 +2157,11 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	       clear_values[i].color.uint32[j] = 0;
 	  }
 	  //Sure, this will be 0 too
-	  clear_values[i].depth = 0;
+	  clear_values[i].depthStencil.depth = 0;
 	  //TODO: Should I put this as 1, or 0?
-	  clear_values[i].stencil = 0;
+	  clear_values[i].depthStencil.stencil = 0;
      }
      uint32_t view_count = swapchains->count;
-     VkRenderPass render_pass[view_count];
      VkRenderPassBeginInfo render_pass_begininfo[view_count];
      //WARNING: Currently assumes multiview is disabled
      //Todo: Make work with multiview
@@ -2181,7 +2185,8 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  
 	  //No, we do NOT need two command buffers.
 	  //Both of these passes go in the same command buffer =(⌐■ω■)= !
-	  vkCmdBeginRenderPass(vk_cmd_buf, &render_pass_begininfo[i], NULL, &render_pass[i]);
+	  //TODO: Subpasses
+	  vkCmdBeginRenderPass(vk_cmd_buf, &render_pass_begininfo[i], VK_SUBPASS_CONTENTS_INLINE);
 	  vkCmdBindPipeline(vk_cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
 	  //Draw once per render pass
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
@@ -2198,9 +2203,9 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 	  .pNext = NULL,
 	  //TODO: Wait semaphores? Or, maybe we'll just use events?
-	  .WaitSemaphoreCount = 0,
+	  .waitSemaphoreCount = 0,
 	  .pWaitSemaphores = NULL,
-	  .PWaitDstStageMask = NULL,
+	  .pWaitDstStageMask = NULL,
 	  .commandBufferCount = 1,
 	  .pCommandBuffers = &vk_cmd_buf,
 	  .signalSemaphoreCount = 0,
@@ -2209,7 +2214,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 
      //Start render loop using command buffer
      looping = 1;
-     while (looping) {)*/
+     while (looping) {
 	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
 			    frame_time, vk_wdevice,
 			    framewait, render_queue_index,
@@ -2220,8 +2225,9 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  time_message("Rendered frame");
      }
 
-     //End command buffer
-     vkDestroyBuffer(vk_wdevice->vk_device, vk_cmd_buf);
+     //TODO: Do we need to free the command buffer here?
+
+     return 0;
 }
 
 int render_coltriangle_loop(XrSession *xr_session_ptr,
@@ -2229,7 +2235,7 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
 			    struct time_wrapper *frame_time,//Remember: pipeline_cuont pipelines
 			    vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf,
 			    VkPipeline* vk_pipelines,
-			    xr_swapchains_wrapper *swapchains, vk_framewait* framewait){
+			    xr_swapchains_wrapper *swapchains, VkRenderPass* render_passes, vk_framewait* framewait){
      col_verts_device coltriangle;
      if (create_coltriangle(vk_wdevice, vk_cmd_buf, &coltriangle)){
 	  fprintf(stderr, "Error: Could not create colour triangle!\n");
@@ -2238,7 +2244,7 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
 
      if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
 			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
-			       3, coltriangle, swapchains, framewait)){
+			       3, &coltriangle, swapchains, render_passes, framewait)){
 	  return 1;
      }
 
@@ -2266,6 +2272,8 @@ void get_multiview_image_count(view_configuration_info* vc_info){
 	  }
 	  if (!found_match){
 	       resolution_count++;
+	       widths[resolution_count] = vcvs[i].recommendedImageRectWidth;
+	       heights[resolution_count] = vcvs[i].recommendedImageRectHeight;
 	  }
      }
      vc_info->image_count = resolution_count;
@@ -2280,11 +2288,9 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
      uint32_t resolutions_added = 0;
      for (uint32_t i=0; i<image_count; i++){
 	  unsigned char found_match = 0;
-	  uint32_t width = 0;
-	  uint32_t height = 0;
 	  for (uint32_t j=0; j<resolutions_added&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
-		    fount_match = 1;
+		    found_match = 1;
 	       }
 	  }
 	  if (!found_match){
@@ -2300,6 +2306,7 @@ void one_fill_vcinfo_image_counts(view_configuration_info* vc_info){
      uint32_t image_count = vc_info->image_count;
      imgsize* image_sizes = vc_info->image_sizes;
      uint32_t* image_layers = vc_info->image_layers;
+     XrViewConfigurationView* vcvs = vc_info->vcvs;
      for (uint32_t i=0; i<image_count; i++){
 	  image_sizes[i].width = vcvs[i].recommendedImageRectWidth;
 	  image_sizes[i].height = vcvs[i].recommendedImageRectHeight;
@@ -2616,7 +2623,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      }
      time_message("View configuration info and XR instance now available; continuing to create Vulkan pipelines");
      //render_passes_ptr is now available
-     VkRenderPass* render_passes_ptr = *in_struct->vk_render_passes_ptr_ptr;
+     VkRenderPass* render_passes = *in_struct->vk_render_passes_ptr_ptr;
      //Also retrieve xr_instance_ptr
      //TODO: Rework this to have the same initialisation indicator as vc_info?
      XrInstance* xr_instance_ptr = in_struct->xr_instance_ptr;
@@ -2911,14 +2918,14 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  render_pass_createinfo.pNext = &multiview_createinfo;
      }
      
-     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, render_pass_ptr);
+     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_passes[0]);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "create pipeline layout");
 	  pthread_exit((void*)1);
      }
 
      time_message("Created render pass");
-     in_struct->render_passes_ready = 1;
+     *in_struct->render_passes_ready = 1;
      resume_wait_threads(in_struct->render_pass_wait_threads);
      time_message("Wakened threads for render pass");
 
@@ -2944,7 +2951,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  pipeline_create_infos[i].pDynamicState = &dynamic_state;
 	  //TODO: Set all to suffix createinfo
 	  pipeline_create_infos[i].layout = pipeline_layout;
-	  pipeline_create_infos[i].renderPass = render_pass;
+	  pipeline_create_infos[i].renderPass = render_passes[0];
 	  //Todo: Should this be 0?
 	  pipeline_create_infos[i].subpass = 0;
 	  pipeline_create_infos[i].basePipelineHandle = VK_NULL_HANDLE;
@@ -2964,11 +2971,15 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Wasn't clear that this even existed in the documentation until the error prompted me to search for it
      vkDestroyPipelineLayout(vk_device, pipeline_layout, NULL);
      time_message("Destroyed pipeline layout");
-     //Render pass also gives warning
-     vkDestroyRenderPass(vk_device, render_pass, NULL);
-     time_message("Destroyed render pass");
 
      pthread_exit((void*)0);
+}
+
+
+void destroy_render_passes(vk_device_wrapper* vk_wdevice, uint32_t count, VkRenderPass* render_passes){
+     for (uint32_t i=0; i<count; i++){
+	  vkDestroyRenderPass(vk_wdevice->vk_device, render_passes[i], NULL);
+     }
 }
 
 //destroy_vk_pipelines() is by destroy_vulkan_wdevice
@@ -3093,7 +3104,6 @@ int main (int argc, char **argv) {
      int64_t img_format = VK_FORMAT_UNDEFINED;
      //Output variables
      XrSpace reference_space_view;
-     unsigned char render_passes_ready;
      VkRenderPass* vk_render_passes_ptr;
      VkPipeline* vk_pipelines_ptr = NULL;
 
@@ -3120,7 +3130,7 @@ int main (int argc, char **argv) {
 	  .reference_space_view_ptr = &reference_space_view,
 	  .render_pass_wait_threads = &render_pass_wait_threads,
 	  .render_passes_ready = &render_passes_ready,
-	  .render_pass_ptr_ptr = &vk_render_passes_ptr,
+	  .vk_render_passes_ptr_ptr = &vk_render_passes_ptr,
 	  .vk_pipelines_ptr_ptr = &vk_pipelines_ptr
      };
      //So we can use SIGUSR1 to restart the thread without killing it
@@ -3410,6 +3420,7 @@ int main (int argc, char **argv) {
      pthread_join(create_graphics_pipeline_pthread, &pthread_retval);
      if ((int)(uintptr_t)pthread_retval){
 	  fprintf(stderr, "create_graphics_pipeline thread returned failure! Exiting unsuccessfully.\n");
+	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
 	  destroy_openxr_swapchains(&xr_swapchains);
 	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  close_openxr_session(&xr_session);
@@ -3434,8 +3445,9 @@ int main (int argc, char **argv) {
 				&vk_device_wrapper, vk_cmd_buf_arr[0],
 				//Remember: swapchains->count pipelines
 				//TODO: Oh dear oh dear please unify this count being in 3 places at once!
-				vk_pipelines_ptr, &xr_swapchains, &framewait[0])){
+				vk_pipelines_ptr, &xr_swapchains, vk_render_passes, &framewait[0])){
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
+	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
 	  destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
 	  destroy_openxr_swapchains(&xr_swapchains);
 	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
@@ -3447,6 +3459,7 @@ int main (int argc, char **argv) {
      }
 
      // Clean up
+     destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
      destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
      destroy_openxr_swapchains(&xr_swapchains);
      destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
