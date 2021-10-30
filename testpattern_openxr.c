@@ -2281,9 +2281,11 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
      if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
 			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
 			       3, &coltriangle, swapchains, render_passes, framewait)){
+	  free_col_verts_device(vk_wdevice, &coltriangle);
 	  return 1;
      }
 
+     free_col_verts_device(vk_wdevice, &coltriangle);
      return 0;
 }
 
