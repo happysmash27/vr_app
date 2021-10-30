@@ -1485,7 +1485,7 @@ int init_col_verts_mapped(vk_device_wrapper* vk_wdevice,
 	  .flags = 0,
 	  .size = num_col_verts*sizeof(vec4),
 	  //First our vertex buffer
-	  .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+	  .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 	  //VK_SHARING_MODE_CONCURRENT result MAY in lower performance access to the buffer, so, since we do not need concurrent access at the moment, we will use the other supported mode, exclusive
 	  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
 	  //If we have concurrent on, these variables will be used
@@ -1517,7 +1517,7 @@ int init_col_verts_device(vk_device_wrapper* vk_wdevice,
 	  .flags = 0,
 	  .size = num_col_verts*sizeof(vec4),
 	  //First our vertex buffer
-	  .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+	  .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 	  //VK_SHARING_MODE_CONCURRENT result MAY in lower performance access to the buffer, so, since we do not need concurrent access at the moment, we will use the other supported mode, exclusive
 	  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
 	  //If we have concurrent on, these variables will be used
