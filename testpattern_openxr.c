@@ -2814,6 +2814,13 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
 	  .pNext = NULL
      };
+     //Get reference space view, for multiview and to eventually use in our render loop
+     XrSpace* reference_space_view_ptr = in_struct->reference_space_view_ptr;
+     if (get_reference_space_view(xr_session_ptr, reference_space_view_ptr)){
+	  fprintf(stderr, "Could not get reference space view");
+	  pthread_exit((void*)1);
+     }
+     time_message("Retrieved reference_space_view");
      if (use_multiview){
 	  //Get XR views
 
@@ -2831,14 +2838,6 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  }
      
 	  time_message("Retrieved current XrTime");
-
-	  //Get reference space view
-	  XrSpace* reference_space_view_ptr = in_struct->reference_space_view_ptr;
-	  if (get_reference_space_view(xr_session_ptr, reference_space_view_ptr)){
-	       fprintf(stderr, "Could not get reference space view");
-	       pthread_exit((void*)1);
-	  }
-	  time_message("Retrieved reference_space_view");
 
 	  //Finally get the view offsets
 	  struct XrViewLocateInfo view_locate_info = {
