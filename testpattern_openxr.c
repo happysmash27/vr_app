@@ -2649,6 +2649,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      } else {
 	  per_pipeline_view_count = 1;
      }
+     //TODO: Integrate into vc_info
      uint32_t pipelines_count = in_struct->vk_wdevice_ptr->vk_pipeline_count;
      VkPipeline* vk_pipelines = *(in_struct->vk_pipelines_ptr_ptr);
      VkViewport array_viewports[per_pipeline_view_count];
@@ -2901,8 +2902,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
-	  //TODO: Check that view_count is correct. Before it was hardcoded
-	  .attachmentCount = view_count,
+	  //TODO: move .attachmentCount
 	  .pAttachments = attachment_descriptions,
 	  .subpassCount = 1,
 	  .pSubpasses = &subpasses[0],
@@ -2917,11 +2917,17 @@ void *create_graphics_pipeline_thread(void *in_void){
      if (use_multiview){
 	  render_pass_createinfo.pNext = &multiview_createinfo;
      }
-     
-     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_passes[0]);
-     if (vk_result<0){
-	  error_vulkan_message(vk_result, "create pipeline layout");
-	  pthread_exit((void*)1);
+
+     /*VUID-VkFramebufferCreateInfo-attachmentCount-00876(ERROR / SPEC): msgNum: -732776389 - Validation Error: [ VUID-VkFramebufferCreateInfo-attachmentCount-00876 ] Object 0: handle = 0xf443490000000006, type = VK_OBJECT_TYPE_RENDER_PASS; | MessageID = 0xd452b83b | vkCreateFramebuffer(): VkFramebufferCreateInfo attachmentCount of 1 does not match attachmentCount of 2 of VkRenderPass 0xf443490000000006[] being used to create Framebuffer. The Vulkan spec states: attachmentCount must be equal to the attachment count specified in renderPass (https://www.khronos.org/registry/vulkan/specs/1.2-extensions/html/vkspec.html#VUID-VkFramebufferCreateInfo-attachmentCount-00876)*/
+     //and since each framebuffer requires a width and height
+     //looks like (assuming we don't find some workaround by using scissors and such to use only part of a framebuffer for smaller view) we will need to create one render pass per image attachment!
+     for (uint32_t i=0; i<pipelines_count; i++){
+	  render_pass_createinfo.attachmentCount = vc_info->image_layers[i];
+	  vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_passes[i]);
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "create pipeline layout");
+	       pthread_exit((void*)1);
+	  }
      }
 
      time_message("Created render pass");
@@ -2951,12 +2957,12 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  pipeline_create_infos[i].pDynamicState = &dynamic_state;
 	  //TODO: Set all to suffix createinfo
 	  pipeline_create_infos[i].layout = pipeline_layout;
-	  pipeline_create_infos[i].renderPass = render_passes[0];
+	  pipeline_create_infos[i].renderPass = render_passes[i];
 	  //Todo: Should this be 0?
 	  pipeline_create_infos[i].subpass = 0;
 	  pipeline_create_infos[i].basePipelineHandle = VK_NULL_HANDLE;
 	  pipeline_create_infos[i].basePipelineIndex = -1;
-     };
+     }
      vkCreateGraphicsPipelines(vk_device, VK_NULL_HANDLE, pipelines_count, pipeline_create_infos, NULL, vk_pipelines);
      time_message("Created Vulkan graphics pipelines");
      
@@ -3267,7 +3273,7 @@ int main (int argc, char **argv) {
 
      //Render passes
      //Todo? Support multiple. See that thread that makes the pipelines for more info.
-     VkRenderPass vk_render_passes[1];
+     VkRenderPass vk_render_passes[vc_info.image_count];
      vk_render_passes_ptr = vk_render_passes;
      
      vc_info.initialised = 1;
