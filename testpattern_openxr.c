@@ -414,9 +414,10 @@ int get_vulkan_phys_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id
 typedef struct vk_queue_list {
      int count;
      uint32_t graphics_queue_index;
-     uint32_t *queueFamilyIndex;
-     uint32_t *queueIndex;
-     VkQueue *queue;
+     uint32_t* queueFamilyIndex;
+     uint32_t* queueIndex;
+     VkFence* queue_fence;
+     VkQueue* queue;
 } vk_queue_list;
 
 typedef struct vk_command_pool_wrapper {
@@ -443,6 +444,28 @@ typedef struct vk_device_wrapper {
      uint32_t vk_command_pool_wrapper_count;
      vk_command_pool_wrapper* cmd_pool_wrapper;
 } vk_device_wrapper;
+
+int init_unsignalled_fence(vk_device_wrapper* vk_wdevice, VkFence* fence){
+     // Return variables
+     VkResult vk_result;
+     
+     VkFenceCreateInfo unsignaled_fence_createinfo = {
+	  .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0
+     };
+     vk_result = vkCreateFence(vk_wdevice->vk_device, &unsignaled_fence_createinfo, NULL, fence);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create Vulkan fence");
+	  return 1;
+     }
+
+     return 0;
+}
+
+void free_fence(vk_device_wrapper* vk_wdevice, VkFence* fence){
+     vkDestroyFence(vk_wdevice->vk_device, *fence, NULL);
+}
 
 int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 			 VkInstance *vk_instance_ptr,  VkPhysicalDevice *vk_phys_device_ptr,
@@ -559,9 +582,12 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  malloc(sizeof(uint32_t)*vk_device_wrapper_ptr->vk_queue_list.count);
      vk_device_wrapper_ptr->vk_queue_list.queue =
 	  malloc(sizeof(VkQueue)*vk_device_wrapper_ptr->vk_queue_list.count);
+     vk_device_wrapper_ptr->vk_queue_list.queue_fence =
+	  malloc(sizeof(VkFence)*vk_device_wrapper_ptr->vk_queue_list.count);
      for (uint32_t i=0; i<vk_device_wrapper_ptr->vk_queue_list.count; i++){
 	  vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[i] = vk_queue_create_info.queueFamilyIndex;
 	  vk_device_wrapper_ptr->vk_queue_list.queueIndex[i] = i;
+	  init_unsignalled_fence(vk_device_wrapper_ptr, &vk_device_wrapper_ptr->vk_queue_list.queue_fence[i]);
 	  
 	  vkGetDeviceQueue(vk_device_wrapper_ptr->vk_device,
 			   vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[i], i,
@@ -595,16 +621,22 @@ void destroy_wvk_pipelines(vk_device_wrapper* vk_wdevice){
      }
 }
 
-int destroy_vulkan_wdevice(vk_device_wrapper *vk_device_wrapper_ptr){
+int destroy_vulkan_wdevice(vk_device_wrapper *vk_wdevice){
      fprintf(stderr, "Destroying Vulkan device... \n");
-     free(vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex);
-     free(vk_device_wrapper_ptr->vk_queue_list.queueIndex);
-     free(vk_device_wrapper_ptr->vk_queue_list.queue);
-     destroy_wvk_pipelines(vk_device_wrapper_ptr);
+     vk_queue_list* vk_queue_list = &vk_wdevice->vk_queue_list;
+     free(vk_queue_list->queueFamilyIndex);
+     free(vk_queue_list->queueIndex);
+     free(vk_queue_list->queue);
+     //Free fences
+     for (uint32_t i=0; i<vk_queue_list->count; i++){
+	  free_fence(vk_wdevice, &vk_queue_list->queue_fence[i]);
+     }
+     free(vk_queue_list->queue_fence);
+     destroy_wvk_pipelines(vk_wdevice);
      //Could potentially help make sure things are clean?
      //TODO: Check this
-     vkDeviceWaitIdle(vk_device_wrapper_ptr->vk_device);
-     vkDestroyDevice(vk_device_wrapper_ptr->vk_device, NULL);
+     vkDeviceWaitIdle(vk_wdevice->vk_device);
+     vkDestroyDevice(vk_wdevice->vk_device, NULL);
      return 0;
 }
 
@@ -1086,7 +1118,8 @@ int create_vk_command_pool(vk_device_wrapper* vk_wdevice, vk_command_pool_wrappe
      VkCommandPoolCreateInfo vk_command_pool_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 	  .pNext = NULL,
-	  .flags = 0,
+	  //TODO: Optimise to not have this bit on every buffer? 
+	  .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
 	  .queueFamilyIndex = vk_wdevice->vk_queue_list.queueFamilyIndex[0]
      };
      vk_result = vkCreateCommandPool(vk_wdevice->vk_device, &vk_command_pool_create_info, NULL,
@@ -1151,7 +1184,8 @@ int init_primary_vk_command_buffer(VkCommandBufferUsageFlags flags, VkCommandBuf
      return 0;
 }
 
-int submit_reuse_vk_command_buffer(VkQueue queue, VkCommandBuffer cmd_buf){
+int submit_reuse_vk_command_buffer(vk_device_wrapper* vk_wdevice,
+				   uint32_t queue_index, VkCommandBuffer cmd_buf){
      
      //Return variables
      VkResult vk_result;
@@ -1174,9 +1208,20 @@ int submit_reuse_vk_command_buffer(VkQueue queue, VkCommandBuffer cmd_buf){
 	  .signalSemaphoreCount = 0,
 	  .pSignalSemaphores = NULL
      };
-     vk_result = vkQueueSubmit(queue, 1, &vk_submit_info, VK_NULL_HANDLE);
+     VkFence* fence = &vk_wdevice->vk_queue_list.queue_fence[queue_index];
+     vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[queue_index],
+			       1, &vk_submit_info,
+			       *fence);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "submit Vulkan queue");
+	  return 1;
+     }
+
+     //Wait for fence to know when command buffer has finished successfully
+     //This is the same aberration from error_vulkan_message as in submit_render
+     //TODO: Maybe do the same thing where UINT64_MAX is in a variable? Didn't at first when copying but now I realise it is used twice, so, may as well. Or, set the other one to be the same as this one?
+     if (vkWaitForFences(vk_wdevice->vk_device, 1, fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS){
+	  fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", UINT64_MAX);
 	  return 1;
      }
 
@@ -1321,8 +1366,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
      vkCmdCopyBufferToImage(vk_cmd_buf, colour_buffer, swapchain_img_ptr->image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions_to_copy);
 
      //Submit command buffer
-     submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
-				    vk_cmd_buf);
+     submit_reuse_vk_command_buffer(vk_wdevice, vk_wdevice->vk_queue_list.graphics_queue_index, vk_cmd_buf);
 
      //Clean up
      vkUnmapMemory(vk_wdevice->vk_device, buffer_memory);
@@ -1610,8 +1654,7 @@ int copy_col_verts_mapped_to_device(vk_device_wrapper* vk_wdevice, VkCommandBuff
      vkCmdCopyBuffer(vk_cmd_buf, mapped_colverts->cols.buffer, device_colverts->cols.buffer, 1, &copyregion);
 
      //Submit and reuse command buffer
-     if (submit_reuse_vk_command_buffer(vk_wdevice->vk_queue_list.queue[vk_wdevice->vk_queue_list.graphics_queue_index],
-					vk_cmd_buf)){
+     if (submit_reuse_vk_command_buffer(vk_wdevice, vk_wdevice->vk_queue_list.graphics_queue_index, vk_cmd_buf)){
 	  return 1;
      }
 
@@ -1876,7 +1919,7 @@ typedef struct vk_framewait {
 //TODO: Just pass vk_device directly? 
 int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
      // Return variables
-     VkResult vk_result;
+     //VkResult vk_result;
      
      //TODO: Semaphores
      /*VkSemaphoreCreateInfo semaphore_createinfo = {
@@ -1885,14 +1928,7 @@ int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
 	  .flags = 0
      };*/
 
-     VkFenceCreateInfo unsignaled_fence_createinfo = {
-	  .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-	  .pNext = NULL,
-	  .flags = 0
-     };
-     vk_result = vkCreateFence(vk_wdevice->vk_device, &unsignaled_fence_createinfo, NULL, &framewait->frame_rendered);
-     if (vk_result<0){
-	  error_vulkan_message(vk_result, "create Vulkan fence");
+     if (init_unsignalled_fence(vk_wdevice, &framewait->frame_rendered)){
 	  return 1;
      }
 
@@ -1901,7 +1937,7 @@ int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
 
 void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
      //TODO: Semaphores
-     vkDestroyFence(vk_wdevice->vk_device, framewait->frame_rendered, NULL);
+     free_fence(vk_wdevice, &framewait->frame_rendered);
 }
 
 int submit_render(XrSession *xr_session_ptr,
