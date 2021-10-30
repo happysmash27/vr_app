@@ -912,6 +912,7 @@ typedef struct xr_swapchains_wrapper {
 int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
 				 vk_device_wrapper* vk_wdevice,
 				 view_configuration_info* vc_info, int64_t img_format,
+				 VkRenderPass* render_passes,
 				 xr_swapchains_wrapper *swapchains){
      
      // Return variables
@@ -1004,9 +1005,9 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 		    .baseArrayLayer = 0,
 		    .layerCount = 1
 	       }
-	  }
+	  };
 	  for (uint32_t j = 0; j<swapchain_img_count; j++){
-	       image_view_attachments[j].image = swapchain_imgs[j].image;
+	       image_view_createinfo.image = swapchain_imgs[j].image;
 	       vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
 	       if (vk_result<0){
 		    error_vulkan_message(vk_result, "create Vulkan image view %d for swapchain %d", j, i);
@@ -1016,10 +1017,10 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 
 	  //Framebuffer for this swapchain
 	  VkFramebufferCreateInfo framebuffer_creatinfo = {
-	       .sType = NULL,
+	       .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
 	       .pNext = NULL,
-	       .flags = NULL,
-	       .renderPass = NULL,
+	       .flags = 0,
+	       .renderPass = render_passes[0],
 	       .attachmentCount = swapchain_img_count,
 	       .pAttachments = image_view_attachments,
 	       .width = swapchains->swapchain[i].width,
@@ -2112,7 +2113,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 			  //We have 1 for each swapchain, therefore 1 per view
 			  //TODO: Put col_vert_count in col_verts itself
 			  uint32_t col_vert_count, col_verts_device* col_verts,
-			  xr_swapchains_wrapper *swapchains, vk_framewait* framewait){
+			  xr_swapchains_wrapper *swapchains, VkRenderPass* render_passes, vk_framewait* framewait){
      //Return variables
      VkResult vk_result;
 
@@ -2168,7 +2169,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  render_pass_begininfo[i].pNext = NULL;
 	  //Yes, these two are not specified as a pointers
 	  //Must be those kinds of properties that is in fact a pointer in themselves
-	  render_pass_begininfo[i].renderPass = render_pass[i];
+	  render_pass_begininfo[i].renderPass = render_passes[i];
 	  render_pass_begininfo[i].framebuffer = swapchains->swapchain[i].framebuffer_vk;
 	  render_pass_begininfo[i].renderArea.offset.x = 0;
 	  render_pass_begininfo[i].renderArea.offset.y = 0;
@@ -2334,7 +2335,11 @@ struct create_graphics_pipeline_thread {
      //We initialise reference_space_view from within this thread
      //Since we won't use it (for rendering) until we join it back with the main thread
      XrSpace *reference_space_view_ptr;
+     //Threads depending on main output
+     wait_threads* render_pass_wait_threads;
      //Main output
+     unsigned char* render_passes_ready;
+     VkRenderPass** vk_render_passes_ptr_ptr;
      VkPipeline** vk_pipelines_ptr_ptr;
      /*uint32_t shader_count;
      char** shader_paths;
@@ -2610,6 +2615,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  pause();
      }
      time_message("View configuration info and XR instance now available; continuing to create Vulkan pipelines");
+     //render_passes_ptr is now available
+     VkRenderPass* render_passes_ptr = *in_struct->vk_render_passes_ptr_ptr;
      //Also retrieve xr_instance_ptr
      //TODO: Rework this to have the same initialisation indicator as vc_info?
      XrInstance* xr_instance_ptr = in_struct->xr_instance_ptr;
@@ -2732,9 +2739,6 @@ void *create_graphics_pipeline_thread(void *in_void){
      }
      
      time_message("Created pipeline layout");
-
-     //Create render pass!
-     VkRenderPass render_pass;
 
      //Wait for info we need to initialise multiview (IPD) and attachment_descriptions (img_format)
      int64_t* img_format = in_struct->img_format;
@@ -2907,13 +2911,16 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  render_pass_createinfo.pNext = &multiview_createinfo;
      }
      
-     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_pass);
+     vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, render_pass_ptr);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "create pipeline layout");
 	  pthread_exit((void*)1);
      }
 
      time_message("Created render pass");
+     in_struct->render_passes_ready = 1;
+     resume_wait_threads(in_struct->render_pass_wait_threads);
+     time_message("Wakened threads for render pass");
 
      //Initialise VkPipeline(s)
      VkGraphicsPipelineCreateInfo pipeline_create_infos[pipelines_count];
@@ -3086,7 +3093,18 @@ int main (int argc, char **argv) {
      int64_t img_format = VK_FORMAT_UNDEFINED;
      //Output variables
      XrSpace reference_space_view;
+     unsigned char render_passes_ready;
+     VkRenderPass* vk_render_passes_ptr;
      VkPipeline* vk_pipelines_ptr = NULL;
+
+     //Our own thread
+     pthread_t self_pthread = pthread_self();
+     //render_pass_wait_threads
+     unsigned char render_passes_ready = 0;
+     wait_threads render_pass_wait_threads = {
+	  .count = 1,
+	  .threads = &self_pthread
+     };
 
      //Start threads to load resources
      pthread_t create_graphics_pipeline_pthread;
@@ -3100,6 +3118,9 @@ int main (int argc, char **argv) {
 	  .xr_session_ptr = &xr_session,
 	  .img_format = &img_format,
 	  .reference_space_view_ptr = &reference_space_view,
+	  .render_pass_wait_threads = &render_pass_wait_threads,
+	  .render_passes_ready = &render_passes_ready,
+	  .render_pass_ptr_ptr = &vk_render_passes_ptr,
 	  .vk_pipelines_ptr_ptr = &vk_pipelines_ptr
      };
      //So we can use SIGUSR1 to restart the thread without killing it
@@ -3233,6 +3254,11 @@ int main (int argc, char **argv) {
      }
      vk_device_wrapper.vk_pipelines = vk_pipelines_ptr = vk_pipelines;
      vk_device_wrapper.vk_pipeline_count = vc_info.image_count;
+
+     //Render passes
+     //Todo? Support multiple. See that thread that makes the pipelines for more info.
+     VkRenderPass vk_render_passes[1];
+     vk_render_passes_ptr = vk_render_passes;
      
      vc_info.initialised = 1;
      time_message("View configuration info retrieved");
@@ -3318,27 +3344,6 @@ int main (int argc, char **argv) {
 
      resume_wait_threads(&session_format_wait_threads);
      time_message("Wakened threads waiting for view configuration info");
-	  
-
-     struct xr_swapchains_wrapper xr_swapchains;
-     global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
-     global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, &xr_swapchains);
-     if(function_return){
-	  if (function_return>1){
-	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
-	       //We will also close any swapchains which were successfully opened in case one was successful, but another was not
-	       destroy_openxr_swapchains(&xr_swapchains);
-	  }
-	  close_openxr_session(&xr_session);
-	  destroy_openxr_session(&xr_session);
-	  destroy_vulkan_wdevice(&vk_device_wrapper);
-	  destroy_vulkan_instance(&vk_instance);
-	  destroy_openxr_instance(&xr_instance);
-	  exit(EXIT_FAILURE);
-     } else {
-	  time_message("OpenXR swapchain initialised");
-     }
 
      //TODO: Move both of these to graphics pipeline init thread
      //Create command pool
@@ -3347,7 +3352,6 @@ int main (int argc, char **argv) {
      global_closeobjs.vk_device_wrapper[0].vk_command_pool_wrapper_count = 1;
      if (create_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap)){
 	  fprintf(stderr, "Failed to create Vulkan command pool");
-	  destroy_openxr_swapchains(&xr_swapchains);
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_wdevice(&vk_device_wrapper);
@@ -3364,7 +3368,7 @@ int main (int argc, char **argv) {
      if (allocate_vk_command_buffers_gpu(vk_device_wrapper.vk_device, &vk_cmd_pool_wrap,
 					 0, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1)){
 	  fprintf(stderr, "Failed to allocate GPU command buffer");
-	  destroy_openxr_swapchains(&xr_swapchains);
+	  //TODO: Do I need to `destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);`?
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_wdevice(&vk_device_wrapper);
@@ -3375,13 +3379,39 @@ int main (int argc, char **argv) {
 	  time_message("Allocated GPU command buffer");
      }
 
+     //Wait until the pipeline creation thread initialises the render passes
+     while (!render_passes_ready){
+	  pause();
+     }
+
+     struct xr_swapchains_wrapper xr_swapchains;
+     global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
+     global_closeobjs.xr_swapchains_wrapper_count = 1;
+     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, vk_render_passes, &xr_swapchains);
+     if(function_return){
+	  if (function_return>1){
+	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed
+	       //We will also close any swapchains which were successfully opened in case one was successful, but another was not
+	       destroy_openxr_swapchains(&xr_swapchains);
+	  }
+	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
+	  close_openxr_session(&xr_session);
+	  destroy_openxr_session(&xr_session);
+	  destroy_vulkan_wdevice(&vk_device_wrapper);
+	  destroy_vulkan_instance(&vk_instance);
+	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
+     } else {
+	  time_message("OpenXR swapchain initialised");
+     }
+
      //Join pipeline creation thread
      void* pthread_retval;
      pthread_join(create_graphics_pipeline_pthread, &pthread_retval);
      if ((int)(uintptr_t)pthread_retval){
 	  fprintf(stderr, "create_graphics_pipeline thread returned failure! Exiting unsuccessfully.\n");
-	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  destroy_openxr_swapchains(&xr_swapchains);
+	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_wdevice(&vk_device_wrapper);
@@ -3407,8 +3437,8 @@ int main (int argc, char **argv) {
 				vk_pipelines_ptr, &xr_swapchains, &framewait[0])){
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
 	  destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
-	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  destroy_openxr_swapchains(&xr_swapchains);
+	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  close_openxr_session(&xr_session);
 	  destroy_openxr_session(&xr_session);
 	  destroy_vulkan_wdevice(&vk_device_wrapper);
@@ -3418,8 +3448,8 @@ int main (int argc, char **argv) {
 
      // Clean up
      destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
-     destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      destroy_openxr_swapchains(&xr_swapchains);
+     destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      close_openxr_session(&xr_session);
      destroy_openxr_session(&xr_session);
      destroy_vulkan_wdevice(&vk_device_wrapper);
