@@ -2178,16 +2178,13 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 
      //TODO: Make this not hardcoded
      uint32_t render_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
-
-     //Get VkImage
-
-     //Create framebuffer from VkImage
      
      //Start command buffer
      if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
 	  //This function has its own error message, so an fprintf is not needed here
 	  return 1;
      }
+     time_message("Initialised primary Vulkan command buffer");
 
      //Record to command buffer
 
@@ -2199,6 +2196,8 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      col_verts_buffer[0] = col_verts->verts.buffer;
      col_verts_buffer[1] = col_verts->cols.buffer;
      vkCmdBindVertexBuffers(vk_cmd_buf, 0, 2, col_verts_buffer, buf_offsets);
+     //Just debug. If you see this, remove it. 
+     time_message("bind vertex buffer command");
      
      uint32_t clear_value_count = 1;
      VkClearValue clear_values[clear_value_count];
@@ -2219,7 +2218,13 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      VkRenderPassBeginInfo render_pass_begininfo[view_count];
      //WARNING: Currently assumes multiview is disabled
      //Todo: Make work with multiview
+     //Let's print the values of the pipelines in two places to see if they go through
+     for (uint32_t i=0; i<view_count; i++){
+	  fprintf(stderr, "Location of pipelines[%d]: %p\n", i, &pipelines[i]);
+     }
      for (uint32_t i=0; i<view_count; i++) {
+	  //All time_messages here are debug and should be removed when it is working
+	  time_message("loop %u", i);
 	  //Create render pass
 	  
 	  //Create render pass bgin info
@@ -2236,16 +2241,28 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  render_pass_begininfo[i].clearValueCount = clear_value_count;
 	  render_pass_begininfo[i].pClearValues = clear_values;
 
-	  
+
+	  time_message("Beginning render pass");
 	  //No, we do NOT need two command buffers.
 	  //Both of these passes go in the same command buffer =(⌐■ω■)= !
 	  //TODO: Subpasses
 	  vkCmdBeginRenderPass(vk_cmd_buf, &render_pass_begininfo[i], VK_SUBPASS_CONTENTS_INLINE);
+	  time_message("Began render pass");
+	  //What happens if I add
+	  //vkCmdBindVertexBuffers(vk_cmd_buf, 0, 2, col_verts_buffer, buf_offsets);
+	  //time_message("Bound vertex buffers in-loop");
+	  //Huh, it works
+	  //Fails here v
 	  vkCmdBindPipeline(vk_cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
+	  time_message("Bound pipeline");
+	  //Fails there ^
 	  //Draw once per render pass
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
+	  time_message("vkCmdDraw");
 	  vkCmdEndRenderPass(vk_cmd_buf);
      }
+     
+     time_message("Wrote to command buffer. Ending command buffer recording");
 
      //End recording
      vk_result = vkEndCommandBuffer(vk_cmd_buf);
@@ -2267,6 +2284,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      };
 
      //Start render loop using command buffer
+     time_message("Starting render loop");
      looping = 1;
      while (looping) {
 	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
@@ -2295,6 +2313,7 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
 	  fprintf(stderr, "Error: Could not create colour triangle!\n");
 	  return 1;
      }
+     time_message("Created coltriangle");
 
      if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
 			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
@@ -3032,6 +3051,12 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Wasn't clear that this even existed in the documentation until the error prompted me to search for it
      vkDestroyPipelineLayout(vk_device, pipeline_layout, NULL);
      time_message("Destroyed pipeline layout");
+     //Hmm... vkCmdBindPipeline fails upon trying to do this. Let's see what happens when we comment it out.
+     //Nope, doesn't help. Huh?
+     //Let's print the values of the pipelines in two places to see if they go through
+     for (uint32_t i=0; i<pipelines_count; i++){
+	  fprintf(stderr, "Location of pipelines[%d]: %p\n", i, &vk_pipelines[i]);
+     }
 
      pthread_exit((void*)0);
 }
@@ -3324,6 +3349,10 @@ int main (int argc, char **argv) {
 	  }
      }
      vk_device_wrapper.vk_pipelines = vk_pipelines_ptr = vk_pipelines;
+     //Test: Does this fix the error where vkCmdBindPipeline does not work
+     //vk_pipelines_ptr = vk_pipelines;
+     //vk_device_wrapper.vk_pipelines = vk_pipelines_ptr;
+     //No, it does not
      vk_device_wrapper.vk_pipeline_count = vc_info.image_count;
 
      //Render passes
