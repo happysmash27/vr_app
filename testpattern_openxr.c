@@ -2220,7 +2220,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      //Todo: Make work with multiview
      //Let's print the values of the pipelines in two places to see if they go through
      for (uint32_t i=0; i<view_count; i++){
-	  fprintf(stderr, "Location of pipelines[%d]: %p\n", i, &pipelines[i]);
+	  fprintf(stderr, "Value of pipelines[%d]: %p\n", i, pipelines[i]);
      }
      for (uint32_t i=0; i<view_count; i++) {
 	  //All time_messages here are debug and should be removed when it is working
@@ -3055,7 +3055,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Nope, doesn't help. Huh?
      //Let's print the values of the pipelines in two places to see if they go through
      for (uint32_t i=0; i<pipelines_count; i++){
-	  fprintf(stderr, "Location of pipelines[%d]: %p\n", i, &vk_pipelines[i]);
+	  fprintf(stderr, "Value of pipelines[%d]: %p.\n", i, vk_pipelines[i]);
      }
 
      pthread_exit((void*)0);
