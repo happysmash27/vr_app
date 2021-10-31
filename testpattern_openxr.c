@@ -1924,15 +1924,13 @@ typedef struct vk_framewait {
      //Edit: TODO: Do this AFTER we have a functioning program
      //VkSemaphore frame_output_ready;
      //VkSemaphore frame_end;
-     VkFence* frame_rendered;
+     VkFence frame_rendered;
 } vk_framewait;
 
 //TODO: Just pass vk_device directly? 
-int init_vk_framewait(vk_device_wrapper* vk_wdevice, view_configuration_info* vc_info, vk_framewait* framewait){
+int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
      // Return variables
      //VkResult vk_result;
-
-     uint32_t framebuf_count = vc_info->image_count;
      
      //TODO: Semaphores
      /*VkSemaphoreCreateInfo semaphore_createinfo = {
@@ -1941,23 +1939,16 @@ int init_vk_framewait(vk_device_wrapper* vk_wdevice, view_configuration_info* vc
 	  .flags = 0
      };*/
 
-     //TODO: init_unsignalled_fences command so the for loop is inside the function itself, and we don't create the createinfo structure over and over again
-     for (uint32_t i=0; i<framebuf_count; i++){
-	  if (init_unsignalled_fence(vk_wdevice, &framewait->frame_rendered[i])){
-	       return 1;
-	  }
+     if (init_unsignalled_fence(vk_wdevice, &framewait->frame_rendered)){
+	  return 1;
      }
 
      return 0;
 }
 
-void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, view_configuration_info* vc_info, vk_framewait* framewait){
-     uint32_t framebuf_count = vc_info->image_count;
-     
+void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
      //TODO: Semaphores
-     for (uint32_t i=0; i<framebuf_count; i++){
-	  free_fence(vk_wdevice, &framewait->frame_rendered[i]);
-     }
+     free_fence(vk_wdevice, &framewait->frame_rendered);
 }
 
 int submit_render(XrSession *xr_session_ptr,
@@ -2046,7 +2037,10 @@ int submit_render(XrSession *xr_session_ptr,
 	  projection_views[i].subImage.imageRect.offset.y = 0;
 	  projection_views[i].subImage.imageRect.extent.width = swapchains->swapchain[i].width;
 	  projection_views[i].subImage.imageRect.extent.height = swapchains->swapchain[i].height;
-	  projection_views[i].subImage.imageArrayIndex = i;
+	  //Yeah, this needs to be vc_info->image_layers[i], with i being our index in image_count
+	  //But we don't have vc_info yet.
+	  //So let's use 0 for now, because it is 0
+	  projection_views[i].subImage.imageArrayIndex = 0;
 
 	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
                //TODO: Start graphics work for this view
@@ -2096,27 +2090,29 @@ int submit_render(XrSession *xr_session_ptr,
 	  }
 	  time_message("Finished waiting for swapchain image");
 
-	  //TODO: Start queue submission earlier, and here
+	  //TODO: Start queue submission earlier,
 	  //Signal semaphore
 	  //here
-	  //For now:
-	  vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered[i]);
-	  if (vk_result<0){
-	       error_vulkan_message(vk_result, "submit command buffer to graphics queue");
-	  }
      }
-     //Release images after rendering is done
-     for (uint32_t i=0; i<xr_view_count; i++){
-	  //Wait for fence that rendering is done
-	  //TODO: Split this into another thread so multiple frames can be in-flight
-	  //Limit for frames in-flight should be however many pipeline stages we have
-	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
-	  uint64_t max_wait_time = UINT64_MAX;
-	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered[i], VK_TRUE, max_wait_time) != VK_SUCCESS){
-	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
-	       return 1;
-	  }
+     //For now (this depends on both images to be available:
+     vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "submit command buffer to graphics queue");
+     }
 
+	  
+     //Release images after rendering is done
+     
+     //Wait for fence that rendering is done
+     //TODO: Split this into another thread so multiple frames can be in-flight
+     //Limit for frames in-flight should be however many pipeline stages we have
+     //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
+     uint64_t max_wait_time = UINT64_MAX;
+     if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
+	  fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
+	  return 1;
+     }
+     for (uint32_t i=0; i<xr_view_count; i++){
 	  swapchains->swapchain[i].static_rendered = 1;
 	  //Release image
 	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
@@ -2125,6 +2121,8 @@ int submit_render(XrSession *xr_session_ptr,
 	       swapchains->swapchain[i].static_rendered = 1;
 	  }
      }
+
+     
      //Make our projection layer
      //Put in an array in case we want more sometime later
      uint32_t projection_layer_count = 1;
@@ -3533,9 +3531,7 @@ int main (int argc, char **argv) {
      init_time_wrapper(&frame_time);
 
      vk_framewait framewait[1];
-     VkFence framewait_rendered_fences[vc_info.image_count];
-     framewait[0].frame_rendered = framewait_rendered_fences;
-     init_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
+     init_vk_framewait(&vk_device_wrapper, &framewait[0]);
      if(render_coltriangle_loop(&xr_session,
 			        vc_info.xr_vct, &reference_space_view,
 			        &frame_time,//TODO: Selection of which buffer to use from array
@@ -3546,7 +3542,7 @@ int main (int argc, char **argv) {
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
 	  vkDestroyPipelineLayout(vk_device_wrapper.vk_device, pipeline_layout, NULL);
 	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
-	  destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
+	  destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
 	  destroy_openxr_swapchains(&xr_swapchains);
 	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  close_openxr_session(&xr_session);
@@ -3560,7 +3556,7 @@ int main (int argc, char **argv) {
      // Clean up
      vkDestroyPipelineLayout(vk_device_wrapper.vk_device, pipeline_layout, NULL);
      destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
-     destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
+     destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
      destroy_openxr_swapchains(&xr_swapchains);
      destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      close_openxr_session(&xr_session);
