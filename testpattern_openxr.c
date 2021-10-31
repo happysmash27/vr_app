@@ -2410,6 +2410,10 @@ struct create_graphics_pipeline_thread {
      //device_wait_threads
      //vk_device wrapper also includes the pipeline count initiated during vc_info_wait_threads
      vk_device_wrapper* vk_wdevice_ptr;
+     //We create our pipeline layout here
+     //Linking to main so that we can free it
+     //TODO: Link to global_closeobjs
+     VkPipelineLayout* pipeline_layout;
      //session_format_wait_threads
      XrSession *xr_session_ptr;
      int64_t* img_format;//TODO: merge with vc_info
@@ -2435,7 +2439,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      VkResult vk_result;
      
      struct create_graphics_pipeline_thread* in_struct = (struct create_graphics_pipeline_thread*)in_void;
-
+     
      
      //Stage 1: Load shader files
 
@@ -2803,7 +2807,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      
      //Create pipeline layout
      //This is used to specity uniform values
-     VkPipelineLayout pipeline_layout;
+     VkPipelineLayout* pipeline_layout = in_struct->pipeline_layout;
      VkPipelineLayoutCreateInfo pipeline_layout_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 	  .pNext = NULL,
@@ -2815,7 +2819,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .pPushConstantRanges = NULL
      };
 	  
-     vk_result = vkCreatePipelineLayout(vk_device, &pipeline_layout_createinfo, NULL, &pipeline_layout);
+     vk_result = vkCreatePipelineLayout(vk_device, &pipeline_layout_createinfo, NULL, pipeline_layout);
      if (vk_result<0){
 	  error_vulkan_message(vk_result, "create pipeline layout");
 	  pthread_exit((void*)1);
@@ -3030,7 +3034,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  pipeline_create_infos[i].pColorBlendState = &color_blend_state;
 	  pipeline_create_infos[i].pDynamicState = &dynamic_state;
 	  //TODO: Set all to suffix createinfo
-	  pipeline_create_infos[i].layout = pipeline_layout;
+	  pipeline_create_infos[i].layout = *pipeline_layout;
 	  pipeline_create_infos[i].renderPass = render_passes[i];
 	  //Todo: Should this be 0?
 	  pipeline_create_infos[i].subpass = 0;
@@ -3049,14 +3053,9 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Can we free the pipeline layouts too?
      //Apparently they need to be destroyed and destroying the pipeline before that will error out
      //Wasn't clear that this even existed in the documentation until the error prompted me to search for it
-     vkDestroyPipelineLayout(vk_device, pipeline_layout, NULL);
-     time_message("Destroyed pipeline layout");
-     //Hmm... vkCmdBindPipeline fails upon trying to do this. Let's see what happens when we comment it out.
-     //Nope, doesn't help. Huh?
-     //Let's print the values of the pipelines in two places to see if they go through
-     for (uint32_t i=0; i<pipelines_count; i++){
-	  fprintf(stderr, "Value of pipelines[%d]: %p.\n", i, vk_pipelines[i]);
-     }
+     //vkDestroyPipelineLayout(vk_device, pipeline_layout, NULL);
+     //time_message("Destroyed pipeline layout");
+     //Indeed, there are some Valgrind errors when we try to do this
 
      pthread_exit((void*)0);
 }
@@ -3190,6 +3189,7 @@ int main (int argc, char **argv) {
      int64_t img_format = VK_FORMAT_UNDEFINED;
      //Output variables
      XrSpace reference_space_view;
+     VkPipelineLayout pipeline_layout;
      VkRenderPass* vk_render_passes_ptr;
      VkPipeline* vk_pipelines_ptr = NULL;
 
@@ -3211,6 +3211,7 @@ int main (int argc, char **argv) {
 	  .xr_instance_ptr = &xr_instance,
 	  .vc_info = &vc_info,
 	  .vk_wdevice_ptr = &vk_device_wrapper,
+	  .pipeline_layout = &pipeline_layout,
 	  .xr_session_ptr = &xr_session,
 	  .img_format = &img_format,
 	  .reference_space_view_ptr = &reference_space_view,
@@ -3539,6 +3540,7 @@ int main (int argc, char **argv) {
 				//TODO: Oh dear oh dear please unify this count being in 3 places at once!
 				vk_pipelines_ptr, &xr_swapchains, vk_render_passes, &framewait[0])){
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
+	  vkDestroyPipelineLayout(vk_device_wrapper.vk_device, pipeline_layout, NULL);
 	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
 	  destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
 	  destroy_openxr_swapchains(&xr_swapchains);
@@ -3548,9 +3550,11 @@ int main (int argc, char **argv) {
 	  destroy_vulkan_wdevice(&vk_device_wrapper);
 	  destroy_vulkan_instance(&vk_instance);
 	  destroy_openxr_instance(&xr_instance);
+	  exit(EXIT_FAILURE);
      }
 
      // Clean up
+     vkDestroyPipelineLayout(vk_device_wrapper.vk_device, pipeline_layout, NULL);
      destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
      destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
      destroy_openxr_swapchains(&xr_swapchains);
