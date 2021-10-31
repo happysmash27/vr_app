@@ -966,9 +966,11 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 
      //For each view, create a swapchain
      for (uint32_t i=0; i<swapchain_count; i++){
-	  //Set the size of our image
+	  //Set the size of our image and number of layers
+	  //TODO: Just use vc_info
 	  swapchains->swapchain[i].width = vc_info->image_sizes[i].width;
 	  swapchains->swapchain[i].height = vc_info->image_sizes[i].height;
+	  swapchains->swapchain[i].layers = vc_info->image_layers[i];
 
 	  struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	       .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
@@ -1223,6 +1225,12 @@ int submit_reuse_vk_command_buffer(vk_device_wrapper* vk_wdevice,
      if (vkWaitForFences(vk_wdevice->vk_device, 1, fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS){
 	  fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", UINT64_MAX);
 	  return 1;
+     }
+     time_message("Command queue submitted");
+
+     vk_result = vkResetFences(vk_wdevice->vk_device, 1, fence);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "reset Vulkan fence for queue %u", queue_index);
      }
 
      vk_result = vkResetCommandBuffer(cmd_buf, VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
@@ -1913,13 +1921,15 @@ typedef struct vk_framewait {
      //Edit: TODO: Do this AFTER we have a functioning program
      //VkSemaphore frame_output_ready;
      //VkSemaphore frame_end;
-     VkFence frame_rendered;
+     VkFence* frame_rendered;
 } vk_framewait;
 
 //TODO: Just pass vk_device directly? 
-int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
+int init_vk_framewait(vk_device_wrapper* vk_wdevice, view_configuration_info* vc_info, vk_framewait* framewait){
      // Return variables
      //VkResult vk_result;
+
+     uint32_t framebuf_count = vc_info->image_count;
      
      //TODO: Semaphores
      /*VkSemaphoreCreateInfo semaphore_createinfo = {
@@ -1928,16 +1938,23 @@ int init_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
 	  .flags = 0
      };*/
 
-     if (init_unsignalled_fence(vk_wdevice, &framewait->frame_rendered)){
-	  return 1;
+     //TODO: init_unsignalled_fences command so the for loop is inside the function itself, and we don't create the createinfo structure over and over again
+     for (uint32_t i=0; i<framebuf_count; i++){
+	  if (init_unsignalled_fence(vk_wdevice, &framewait->frame_rendered[i])){
+	       return 1;
+	  }
      }
 
      return 0;
 }
 
-void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait){
+void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, view_configuration_info* vc_info, vk_framewait* framewait){
+     uint32_t framebuf_count = vc_info->image_count;
+     
      //TODO: Semaphores
-     free_fence(vk_wdevice, &framewait->frame_rendered);
+     for (uint32_t i=0; i<framebuf_count; i++){
+	  free_fence(vk_wdevice, &framewait->frame_rendered[i]);
+     }
 }
 
 int submit_render(XrSession *xr_session_ptr,
@@ -2045,7 +2062,8 @@ int submit_render(XrSession *xr_session_ptr,
 		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL, &swapchain_index);
 		    if (XR_FAILED(xr_result)){
 			 if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
-			      fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
+			      //fprintf(stderr, "XR_ERROR_CALL_ORDER_INVALID. We probably have a static image swapchain but have rendered to it more than once. We'll just ignore this and not bother rendering to it. ");
+			      return 1;
 			      acquire_swapchains_successful = 1;
 			 } else {
 			      error_openxr_message(xr_result, "acquire swapchain image.");
@@ -2079,7 +2097,7 @@ int submit_render(XrSession *xr_session_ptr,
 	  //Signal semaphore
 	  //here
 	  //For now:
-	  vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered);
+	  vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered[i]);
 	  if (vk_result<0){
 	       error_vulkan_message(vk_result, "submit command buffer to graphics queue");
 	  }
@@ -2091,7 +2109,7 @@ int submit_render(XrSession *xr_session_ptr,
 	  //Limit for frames in-flight should be however many pipeline stages we have
 	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
 	  uint64_t max_wait_time = UINT64_MAX;
-	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
+	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered[i], VK_TRUE, max_wait_time) != VK_SUCCESS){
 	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
 	       return 1;
 	  }
@@ -3481,7 +3499,7 @@ int main (int argc, char **argv) {
      init_time_wrapper(&frame_time);
 
      vk_framewait framewait[1];
-     init_vk_framewait(&vk_device_wrapper, &framewait[0]);
+     init_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
      if(render_coltriangle_loop(&xr_session,
 			        vc_info.xr_vct, &reference_space_view,
 			        &frame_time,//TODO: Selection of which buffer to use from array
@@ -3491,7 +3509,7 @@ int main (int argc, char **argv) {
 				vk_pipelines_ptr, &xr_swapchains, vk_render_passes, &framewait[0])){
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
 	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
-	  destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
+	  destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
 	  destroy_openxr_swapchains(&xr_swapchains);
 	  destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
 	  close_openxr_session(&xr_session);
@@ -3503,7 +3521,7 @@ int main (int argc, char **argv) {
 
      // Clean up
      destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
-     destroy_vk_framewait(&vk_device_wrapper, &framewait[0]);
+     destroy_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
      destroy_openxr_swapchains(&xr_swapchains);
      destroy_vk_command_pool(&vk_device_wrapper, &vk_cmd_pool_wrap);
      close_openxr_session(&xr_session);
