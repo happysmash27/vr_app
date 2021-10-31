@@ -1042,7 +1042,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	  };
 	  for (uint32_t j = 0; j<swapchain_img_count; j++){
 	       image_view_createinfo.image = swapchain_imgs[j].image;
-	       vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
+	       vk_result = vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
 	       if (vk_result<0){
 		    error_vulkan_message(vk_result, "create Vulkan image view %d for swapchain %d", j, i);
 		    return 1;
@@ -3528,6 +3528,8 @@ int main (int argc, char **argv) {
      init_time_wrapper(&frame_time);
 
      vk_framewait framewait[1];
+     VkFence framewait_rendered_fences[vc_info.image_count];
+     framewait[0].frame_rendered = framewait_rendered_fences;
      init_vk_framewait(&vk_device_wrapper, &vc_info, &framewait[0]);
      if(render_coltriangle_loop(&xr_session,
 			        vc_info.xr_vct, &reference_space_view,
