@@ -642,24 +642,26 @@ int destroy_vulkan_wdevice(vk_device_wrapper *vk_wdevice){
 
 int initialise_openxr_vk_session(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id_ptr,
 				 VkInstance *vk_instance_ptr, VkPhysicalDevice *vk_phys_device_ptr,
-				 vk_device_wrapper *vk_device_wrapper_ptr,
+				 vk_device_wrapper *vk_wdevice,
 				 XrSession *xr_session_ptr){
      
      // Return variables
      XrResult xr_result;
 
+     uint32_t graphics_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
+
      //Debug
      fprintf(stderr, "Queue family index: %d\n",
-	     vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[vk_device_wrapper_ptr->vk_queue_list.graphics_queue_index]);
+	     vk_wdevice->vk_queue_list.queueFamilyIndex[graphics_queue_index]);
      
      struct XrGraphicsBindingVulkanKHR vk_graphics_binding = {
 	  .type = XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR,
 	  .next = NULL,
 	  .instance = *vk_instance_ptr,
 	  .physicalDevice = *vk_phys_device_ptr,
-	  .device = vk_device_wrapper_ptr->vk_device,
-	  .queueFamilyIndex = vk_device_wrapper_ptr->vk_queue_list.queueFamilyIndex[vk_device_wrapper_ptr->vk_queue_list.graphics_queue_index],
-	  .queueIndex = vk_device_wrapper_ptr->vk_queue_list.queueIndex[vk_device_wrapper_ptr->vk_queue_list.graphics_queue_index]
+	  .device = vk_wdevice->vk_device,
+	  .queueFamilyIndex = vk_wdevice->vk_queue_list.queueFamilyIndex[graphics_queue_index],
+	  .queueIndex = vk_wdevice->vk_queue_list.queueIndex[graphics_queue_index]
      };
      
      XrSessionCreateInfo xr_session_create_info = {
@@ -991,6 +993,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .mipCount = 1
 	  };
 	  swapchains->swapchain[i].static_render = 1;
+	  swapchains->swapchain[i].static_rendered = 0;
 
 	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, &(swapchains->swapchain[i].swapchain_xr));
 
@@ -2113,7 +2116,8 @@ int submit_render(XrSession *xr_session_ptr,
 	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
 	       return 1;
 	  }
-	       
+
+	  swapchains->swapchain[i].static_rendered = 1;
 	  //Release image
 	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
 	  
