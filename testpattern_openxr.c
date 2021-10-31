@@ -929,16 +929,19 @@ typedef struct xr_swapchain_wrapper {
      uint32_t width;
      uint32_t height;
      uint32_t layers;
-     unsigned initialised :1;
-     unsigned static_render :1;
-     unsigned static_rendered :1;
-     unsigned :0;
+     unsigned char initialised;
      XrSwapchain swapchain_xr;
      VkFramebuffer framebuffer_vk;
 } xr_swapchain_wrapper;
 
 typedef struct xr_swapchains_wrapper {
      uint32_t count;
+     unsigned static_render :1;
+     //previously known as static_rendered
+     //But since if statements take more resources than just assigningn it
+     //We will assign it whether we static_render or not
+     unsigned rendered :1;
+     unsigned :0;
      xr_swapchain_wrapper* swapchain;
 } xr_swapchains_wrapper;
 
@@ -966,6 +969,10 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      }
      time_message("Allocated swapchains wrapper");
 
+     //Set static render info
+     swapchains->static_render = 1;
+     swapchains->rendered = 0;
+
      //For each view, create a swapchain
      for (uint32_t i=0; i<swapchain_count; i++){
 	  //Set the size of our image and number of layers
@@ -992,8 +999,6 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .arraySize = vc_info->image_layers[i],
 	       .mipCount = 1
 	  };
-	  swapchains->swapchain[i].static_render = 1;
-	  swapchains->swapchain[i].static_rendered = 0;
 
 	  xr_result = xrCreateSwapchain(*xr_session_ptr, &xr_swapchain_create_info, &(swapchains->swapchain[i].swapchain_xr));
 
@@ -1831,7 +1836,8 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       error_openxr_message(xr_result, "enumerate swapchain images");
 	  }
 
-	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
+	  //if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
+	  if ((!swapchains->static_render)||(!swapchains->rendered)){
 	       //Start getting swapchain images to render to
 	       char acquire_swapchains_successful = 0;
 	       uint32_t swapchain_index;
@@ -1870,9 +1876,7 @@ int submit_colour_pattern_xr_vk(XrSession *xr_session_ptr,
 	       //Release image
 	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
 
-	       if (swapchains->swapchain[i].static_render){
-		    swapchains->swapchain[i].static_rendered = 1;
-	       }
+	       swapchains->rendered = 1;
 	  }
      }
      //Make our projection layer
@@ -2042,7 +2046,7 @@ int submit_render(XrSession *xr_session_ptr,
 	  //So let's use 0 for now, because it is 0
 	  projection_views[i].subImage.imageArrayIndex = 0;
 
-	  if ((!swapchains->swapchain[i].static_render)||(!swapchains->swapchain[i].static_rendered)){
+	  if ((!swapchains->static_render)||(!swapchains->rendered)){
                //TODO: Start graphics work for this view
 	       //vk_result = vkQueueSubmit(
 	       
@@ -2076,52 +2080,48 @@ int submit_render(XrSession *xr_session_ptr,
      //Even if they render at different times, I don't think we need an extra thread for these loops,
      //Because OpenXR wants us to submit the frame after both are done.
      //Would it even effect things if one was earlier than the other?
-     for (uint32_t i=0; i<xr_view_count; i++){
-	  //Wait for swapchain image to be available
-	  struct XrSwapchainImageWaitInfo swapchain_wait_info = {
-	       .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
-	       .next = NULL,
-	       .timeout = XR_INFINITE_DURATION
-	  };
-	  time_message("Waiting for swapchain image");
-	  xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain_xr, &swapchain_wait_info);
-	  if (XR_FAILED(xr_result)){
-	       error_openxr_message(xr_result, "run xrWairSwapchainImage");
+     if ((!swapchains->static_render)||(!swapchains->rendered)){
+	  for (uint32_t i=0; i<xr_view_count; i++){
+	       //Wait for swapchain image to be available
+	       struct XrSwapchainImageWaitInfo swapchain_wait_info = {
+		    .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+		    .next = NULL,
+		    .timeout = XR_INFINITE_DURATION
+	       };
+	       time_message("Waiting for swapchain image");
+	       xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain_xr, &swapchain_wait_info);
+	       if (XR_FAILED(xr_result)){
+		    error_openxr_message(xr_result, "run xrWairSwapchainImage");
+	       }
+	       time_message("Finished waiting for swapchain image");
+
+	       //TODO: Start queue submission earlier,
+	       //Signal semaphore
+	       //here
 	  }
-	  time_message("Finished waiting for swapchain image");
-
-	  //TODO: Start queue submission earlier,
-	  //Signal semaphore
-	  //here
-     }
-     //For now (this depends on both images to be available:
-     vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered);
-     if (vk_result<0){
-	  error_vulkan_message(vk_result, "submit command buffer to graphics queue");
-     }
-
+	  //For now (this depends on both images to be available:
+	  vk_result = vkQueueSubmit(vk_wdevice->vk_queue_list.queue[render_queue_index], num_submit_infos, vk_submit_info, sync_info->frame_rendered);
+	  if (vk_result<0){
+	       error_vulkan_message(vk_result, "submit command buffer to graphics queue");
+	  }
 	  
-     //Release images after rendering is done
+	  //Release images after rendering is done
      
-     //Wait for fence that rendering is done
-     //TODO: Split this into another thread so multiple frames can be in-flight
-     //Limit for frames in-flight should be however many pipeline stages we have
-     //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
-     uint64_t max_wait_time = UINT64_MAX;
-     if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
-	  fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
-	  return 1;
-     }
-     for (uint32_t i=0; i<xr_view_count; i++){
-	  swapchains->swapchain[i].static_rendered = 1;
-	  //Release image
-	  xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
-	  
-	  if (swapchains->swapchain[i].static_render){
-	       swapchains->swapchain[i].static_rendered = 1;
+	  //Wait for fence that rendering is done
+	  //TODO: Split this into another thread so multiple frames can be in-flight
+	  //Limit for frames in-flight should be however many pipeline stages we have
+	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
+	  uint64_t max_wait_time = UINT64_MAX;
+	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
+	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
+	       return 1;
+	  }
+	  swapchains->rendered = 1;
+	  for (uint32_t i=0; i<xr_view_count; i++){
+	       //Release image
+	       xrReleaseSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL);
 	  }
      }
-
      
      //Make our projection layer
      //Put in an array in case we want more sometime later
