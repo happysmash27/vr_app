@@ -7,6 +7,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
+//Wow, can't believe I didn't have this defined already
+//Using this for a test to see if I set the clear value to not-zero
+#include <limits.h>
 #include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
 #define XR_USE_TIMESPEC
@@ -946,11 +949,11 @@ typedef struct xr_swapchains_wrapper {
 } xr_swapchains_wrapper;
 
 //TODO: Put img_format in view_configuration_info
-int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
-				 vk_device_wrapper* vk_wdevice,
-				 view_configuration_info* vc_info, int64_t img_format,
-				 VkRenderPass* render_passes,
-				 xr_swapchains_wrapper *swapchains){
+int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+			  vk_device_wrapper* vk_wdevice,
+			  view_configuration_info* vc_info, int64_t img_format,
+			  VkRenderPass* render_passes, XrSwapchainCreateFlags create_flags, 
+			  xr_swapchains_wrapper *swapchains){
      
      // Return variables
      XrResult xr_result;
@@ -970,23 +973,26 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      time_message("Allocated swapchains wrapper");
 
      //Set static render info
-     swapchains->static_render = 1;
+     if (create_flags&XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT){
+	  swapchains->static_render = 1;
+     } else {
+	  swapchains->static_render = 0;
+     }
      swapchains->rendered = 0;
 
-     //For each view, create a swapchain
+     //For each image, create a swapchain
      for (uint32_t i=0; i<swapchain_count; i++){
 	  //Set the size of our image and number of layers
 	  //TODO: Just use vc_info
 	  swapchains->swapchain[i].width = vc_info->image_sizes[i].width;
 	  swapchains->swapchain[i].height = vc_info->image_sizes[i].height;
 	  swapchains->swapchain[i].layers = vc_info->image_layers[i];
+	  fprintf(stderr, "Image layers for swapchain %u: %u\n", i, vc_info->image_layers[i]);
 
 	  struct XrSwapchainCreateInfo xr_swapchain_create_info = {
 	       .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
 	       .next = NULL,
-	       // We are only rendering a static test pattern for now, hence the name of the program
-	       // This will be changed when this project is used as a basis for future improvement
-	       .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
+	       .createFlags = create_flags,
 	       //.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
 	       .usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
 	       .format = img_format,
@@ -1016,7 +1022,9 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
-	  //Should be 1 swapchain image per multiview layer
+	  //Appears to be 1 swapchain image per multiview layer if static, 3 if not.
+	  //So it is triple-buffered? 
+	  fprintf(stderr, "Number of swapchain images in swapchain %u: %u\n", i, swapchain_img_count);
 	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
 	  //TODO: Spec says they should always be identical. Only do this once? 
 	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
@@ -1063,7 +1071,7 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
 	       .pNext = NULL,
 	       .flags = 0,
 	       .renderPass = render_passes[0],
-	       .attachmentCount = swapchain_img_count,
+	       .attachmentCount = 1,
 	       .pAttachments = image_view_attachments,
 	       .width = swapchains->swapchain[i].width,
 	       .height = swapchains->swapchain[i].height,
@@ -1078,6 +1086,20 @@ int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_sys
      }
 
      return 0;
+}
+
+int init_xr_vk_swapchains_static(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id, XrSession *xr_session_ptr,
+				 vk_device_wrapper* vk_wdevice,
+				 view_configuration_info* vc_info, int64_t img_format,
+				 VkRenderPass* render_passes, 
+				 xr_swapchains_wrapper *swapchains){
+     return init_xr_vk_swapchains(xr_instance_ptr, xr_system_id, xr_session_ptr,
+				  vk_wdevice,
+				  vc_info, img_format,
+	       // We are only rendering a static test pattern for now, hence the name of the program
+	       // This will be changed when this project is used as a basis for future improvement
+				  render_passes, XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT, 
+				  swapchains);
 }
 
 int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
@@ -1371,7 +1393,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	       .x = 0,
 	       .y = 0,
 	       .z = 0
-	  },
+	  }
 	  .imageExtent = {
 	       .width = colour_image.width,
 	       .height = colour_image.height,
@@ -2206,6 +2228,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      for (uint32_t i=0; i<clear_value_count; i++){
 	  //All including alpha are 0
 	  //Since we want to be able to be transparent for AR
+	  //TODO: If these are hardcoded differently, they don't seem to actually change the colour. Why? 
 	  for (unsigned char j = 0; j<4; j++){
 	       clear_values[i].color.float32[j] = 0;
 	       clear_values[i].color.int32[j] = 0;
@@ -3490,7 +3513,8 @@ int main (int argc, char **argv) {
      struct xr_swapchains_wrapper xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper = &xr_swapchains;
      global_closeobjs.xr_swapchains_wrapper_count = 1;
-     function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, vk_render_passes, &xr_swapchains);
+     function_return = init_xr_vk_swapchains(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, vk_render_passes, 0, &xr_swapchains);
+     //function_return = init_xr_vk_swapchains_static(&xr_instance, &xr_system_id, &xr_session, &vk_device_wrapper, &vc_info, img_format, vk_render_passes, &xr_swapchains);
      if(function_return){
 	  if (function_return>1){
 	       //If the value is 2 or higher, it means our swapchain wrapper was allocated, and therefore must be freed

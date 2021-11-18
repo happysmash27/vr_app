@@ -8,5 +8,6 @@ layout(location=1) in uvec4 in_vertcol;
 layout(location=0) out vec4 out_vertcol;
 
 void main(){
+     gl_Position = in_vertex;
      out_vertcol=in_vertcol/255;
 }
