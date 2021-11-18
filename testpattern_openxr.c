@@ -1393,7 +1393,7 @@ int render_colour_pattern_projection_cpu_vk(XrCompositionLayerProjectionView *pr
 	       .x = 0,
 	       .y = 0,
 	       .z = 0
-	  }
+	  },
 	  .imageExtent = {
 	       .width = colour_image.width,
 	       .height = colour_image.height,
@@ -2134,9 +2134,24 @@ int submit_render(XrSession *xr_session_ptr,
 	  //Limit for frames in-flight should be however many pipeline stages we have
 	  //So that, if any pipeline stages do not use the same resources, they can be worked on in parallel
 	  uint64_t max_wait_time = UINT64_MAX;
-	  if (vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time) != VK_SUCCESS){
-	       fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
-	       return 1;
+	  {
+	       int error = 0;
+	       vk_result = vkWaitForFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered, VK_TRUE, max_wait_time);
+	       if (vk_result == VK_TIMEOUT){
+		    fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
+		    error = 1;
+	       } else if (vk_result != VK_SUCCESS){
+		    error_vulkan_message(vk_result, "reset Vulkan command buffer");
+		    error = 1;
+	       }
+	       vk_result = vkResetFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered);
+	       if (vk_result != VK_SUCCESS){
+		    error_vulkan_message(vk_result, "reset Vulkan commmand buffer");
+		    error = 1;
+	       }
+	       if (error){
+		    return error;
+	       }
 	  }
 	  swapchains->rendered = 1;
 	  for (uint32_t i=0; i<xr_view_count; i++){
