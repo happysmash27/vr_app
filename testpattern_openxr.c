@@ -2141,7 +2141,7 @@ int submit_render(XrSession *xr_session_ptr,
 		    fprintf(stderr, "Error: Frame rendering took too longer than maximum render time %lu\n", max_wait_time);
 		    error = 1;
 	       } else if (vk_result != VK_SUCCESS){
-		    error_vulkan_message(vk_result, "reset Vulkan command buffer");
+		    error_vulkan_message(vk_result, "wait for Vulkan fence");
 		    error = 1;
 	       }
 	       vk_result = vkResetFences(vk_wdevice->vk_device, 1, &sync_info->frame_rendered);
