@@ -16,6 +16,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_reflection.h>
+#include <xr_linear.h>
 #define PROGRAM_VERSION 0;
 #define PROGRAM_NAME "OpenXR Test Pattern"
 #define ENGINE_NAME "\0"
@@ -2104,6 +2105,26 @@ int submit_render(XrSession *xr_session_ptr,
      //Would it even effect things if one was earlier than the other?
      if ((!swapchains->static_render)||(!swapchains->rendered)){
 	  for (uint32_t i=0; i<xr_view_count; i++){
+	       //Generate and push view-projection matrix
+	       XrMatrix4x4f tmp4x4f, view_projection;
+	       //View matrix
+	       XrMatrix4x4f view;
+	       XrPosef view_pose = projection_views[i].pose;
+	       XrVector3f scale = {1, 1, 1};
+	       XrMatrix4x4_CreateTranslationRotationScale(&tmp4x4f, &view_pose.position, &view_pose.orientation, &scale);
+	       XrMatrix4x4f_InvertRigidBody(&view, &tmp4x4f);
+	       //Projection matrix
+	       XrMatrix4x4f projection;
+	       //Last two values are near-precision, and far-precision
+	       //Since we plan to eventually automatically cull all geometry after a certain distance in favour of an HDRI, let's leave the far distance at only 1024 meters.
+	       //TODO: Lower this value to the nearest possible without compromising stereoscopy.
+	       XrMatrix4x4f_CreateProjectionFov(&projection, GRAPHICS_VULKAN, projection_views[i].fov, 0.01, 1024);
+	       //Combine into view-projection matrix
+	       //TODO: Learn this math better. Can we reverse the operands? It looks like it is not possible.
+	       XrMatrix4x4f_Multiply(&view_projection, &projection, &view);
+	       //Send view-projection matrix to GPU
+	       
+	       
 	       //Wait for swapchain image to be available
 	       struct XrSwapchainImageWaitInfo swapchain_wait_info = {
 		    .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
@@ -2113,7 +2134,7 @@ int submit_render(XrSession *xr_session_ptr,
 	       time_message("Waiting for swapchain image");
 	       xr_result = xrWaitSwapchainImage(swapchains->swapchain[i].swapchain_xr, &swapchain_wait_info);
 	       if (XR_FAILED(xr_result)){
-		    error_openxr_message(xr_result, "run xrWairSwapchainImage");
+		    error_openxr_message(xr_result, "run xrWaitSwapchainImage");
 	       }
 	       time_message("Finished waiting for swapchain image");
 
@@ -2212,6 +2233,14 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 			  //TODO: Put col_vert_count in col_verts itself
 			  uint32_t col_vert_count, col_verts_device* col_verts,
 			  xr_swapchains_wrapper *swapchains, VkRenderPass* render_passes, vk_framewait* framewait){
+     //I can't figure out how to retrieve user IPD
+     //My guess, is that the answer is "you don't", and that it should be hard-coded
+     //The same answer for how to render multiple materials in one render pass
+     //(Though, for that I guess a workaround could be custom shaders)
+     //float user_ipd = 0.035; //3.5 cm
+     //float eye_offset_right = user_ipd/2;
+     //float eye_offset_left = -eye_offset_right;
+     
      //Return variables
      VkResult vk_result;
 
