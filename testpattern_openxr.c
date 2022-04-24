@@ -16,7 +16,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_reflection.h>
-#include <xr_linear.h>
+#include "xr_linear.h"
 #define PROGRAM_VERSION 0;
 #define PROGRAM_NAME "OpenXR Test Pattern"
 #define ENGINE_NAME "\0"
@@ -2111,7 +2111,7 @@ int submit_render(XrSession *xr_session_ptr,
 	       XrMatrix4x4f view;
 	       XrPosef view_pose = projection_views[i].pose;
 	       XrVector3f scale = {1, 1, 1};
-	       XrMatrix4x4_CreateTranslationRotationScale(&tmp4x4f, &view_pose.position, &view_pose.orientation, &scale);
+	       XrMatrix4x4f_CreateTranslationRotationScale(&tmp4x4f, &view_pose.position, &view_pose.orientation, &scale);
 	       XrMatrix4x4f_InvertRigidBody(&view, &tmp4x4f);
 	       //Projection matrix
 	       XrMatrix4x4f projection;
@@ -2123,7 +2123,8 @@ int submit_render(XrSession *xr_session_ptr,
 	       //TODO: Learn this math better. Can we reverse the operands? It looks like it is not possible.
 	       XrMatrix4x4f_Multiply(&view_projection, &projection, &view);
 	       //Send view-projection matrix to GPU
-	       
+
+	       //Model matrix will be sent along with vertex coordinates. 
 	       
 	       //Wait for swapchain image to be available
 	       struct XrSwapchainImageWaitInfo swapchain_wait_info = {
