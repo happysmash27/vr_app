@@ -2288,15 +2288,18 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      //Record to command buffer
 
      //Can we do these... not once per render pass?
-     //Surely we can use the same binding for both?
+     //Looks like we can
      //TODO: Make underlying data structure an array too
      VkBuffer col_verts_buffer[2];
      VkDeviceSize buf_offsets[2] = {0};
      col_verts_buffer[0] = col_verts->verts.buffer;
      col_verts_buffer[1] = col_verts->cols.buffer;
      vkCmdBindVertexBuffers(vk_cmd_buf, 0, 2, col_verts_buffer, buf_offsets);
-     //Just debug. If you see this, remove it. 
-     time_message("bind vertex buffer command");
+     //As col_verts is only one object, currently its transformation will be hard-coded
+     XrVector3f translation = {0, 1, 0};
+     XrQuaternionf rotation = {1, 0, 0, 0};
+     XrVector3f scale = {1, 1, 1};
+     XrMatrix4x4f_CreateTranslationRotationScale(&(mvp_pushconstant.model), &translation, &rotation, &scale);
      
      uint32_t clear_value_count = 1;
      VkClearValue clear_values[clear_value_count];
