@@ -1,4 +1,4 @@
-LDFLAGS = -lpthread -lopenxr_loader -lvulkan
+LDFLAGS = -lpthread -lopenxr_loader -lvulkan -lm
 
 all: shaders testpattern_openxr
 
