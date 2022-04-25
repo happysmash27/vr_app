@@ -2254,7 +2254,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      //TODO: Make this not hardcoded
      uint32_t render_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
 
-     //Location of Model-View-Projection matrices (we need to reference these in the shader)
+     //Model-View-Projection matrices storage (we need to reference these in the shader)
      struct mvp_pushconstant mvp_pushconstant;
 
      //Pipeline layout for MVP
@@ -2263,7 +2263,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  .offset = 0,
 	  .size = sizeof(mvp_pushconstant);
      };
-     VkPipelineLayoutCreateInfo vk_pipeline_layout_create_info = {
+     VkPipelineLayoutCreateInfo vk_mvp_pipeline_layout_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 	  .pNext = NULL,
 	  .flags = 0,
@@ -2272,6 +2272,11 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  .pushConstantRangeCount = 1,
 	  .pPushConstantRanges = &mvp_push_constant_range
      };
+     VkPipelineLayout mvp_pipeline_layout;
+     vk_result = vkCreatePipelineLayout(vk_wdevice->vk_device, &vk_mvp_pipeline_layout_create_info, NULL, &mvp_pipeline_layout);
+     if (vk_result<0){
+	  error_vulkan_message(vk_result, "create Vulkan pipeline layout");
+     }
        
      
      //Start command buffer
@@ -2352,8 +2357,9 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  vkCmdBindPipeline(vk_cmd_buf, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[i]);
 	  time_message("Bound pipeline");
 	  //Fails there ^
+	  //Push constants
+	  vkCmdPushConstants(vk_cmd_buf, mvp_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, mvp_push_constant_range.size, (void*)&mvp_pushconstant);
 	  //Draw once per render pass
-	  vkCmdPushConstants(vk_cmd_buf, VK_PIPELINE_LAYOUT
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
 	  time_message("vkCmdDraw");
 	  vkCmdEndRenderPass(vk_cmd_buf);
