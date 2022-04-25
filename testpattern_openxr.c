@@ -2223,6 +2223,11 @@ int submit_render(XrSession *xr_session_ptr,
      return 0;
 }
 
+struct mvp_pushconstant{
+     XrMatrix4x4f view_projection;
+     XrMatrix4x4f model;
+};
+
 int render_col_verts_loop(XrSession *xr_session_ptr,
 			  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			  struct time_wrapper *frame_time,//Make sure to have pipeline_count pipelines
@@ -2250,7 +2255,24 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      uint32_t render_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
 
      //Location of Model-View-Projection matrices (we need to reference these in the shader)
-     XrMatrix4x4f model, view_projection;
+     struct mvp_pushconstant mvp_pushconstant;
+
+     //Pipeline layout for MVP
+     VkPushConstantRange mvp_push_constant_range = {
+	  .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+	  .offset = 0,
+	  .size = sizeof(mvp_pushconstant);
+     };
+     VkPipelineLayoutCreateInfo vk_pipeline_layout_create_info = {
+	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+	  .pNext = NULL,
+	  .flags = 0,
+	  .setLayoutCount = 0,
+	  .pSetLayouts = NULL,
+	  .pushConstantRangeCount = 1,
+	  .pPushConstantRanges = &mvp_push_constant_range
+     };
+       
      
      //Start command buffer
      if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
@@ -2363,7 +2385,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      looping = 1;
      while (looping) {
 	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
-			    &model, &view_projection,
+			    &(mvp_pushconstant.model), &(mvp_pushconstant.view_projection),
 			    frame_time, vk_wdevice,
 			    framewait, render_queue_index,
 			    1, &col_verts_submit_info, swapchains)){
