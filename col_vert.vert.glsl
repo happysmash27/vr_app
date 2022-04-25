@@ -28,7 +28,7 @@ in layout(location=1) uvec4 in_vertcol;
 //uniform layout(push_constant) mat4 view_projection;
 
 //For now just use a push constant for both
-uniform layout(push_constant) mvp {
+uniform layout(push_constant) mvp_type {
      mat4 view_projection;
      mat4 model;
 } mvp;
