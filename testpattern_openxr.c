@@ -1980,6 +1980,7 @@ void destroy_vk_framewait(vk_device_wrapper* vk_wdevice, vk_framewait* framewait
 
 int submit_render(XrSession *xr_session_ptr,
 		  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
+		  XrMatrix4x4f* model, XrMatrix4x4f* view_projection,
 		  struct time_wrapper *frame_time,
 		  vk_device_wrapper *vk_wdevice,
 		  vk_framewait* sync_info, uint32_t render_queue_index,
@@ -2106,7 +2107,7 @@ int submit_render(XrSession *xr_session_ptr,
      if ((!swapchains->static_render)||(!swapchains->rendered)){
 	  for (uint32_t i=0; i<xr_view_count; i++){
 	       //Generate and push view-projection matrix
-	       XrMatrix4x4f tmp4x4f, view_projection;
+	       XrMatrix4x4f tmp4x4f;
 	       //View matrix
 	       XrMatrix4x4f view;
 	       XrPosef view_pose = projection_views[i].pose;
@@ -2121,9 +2122,8 @@ int submit_render(XrSession *xr_session_ptr,
 	       XrMatrix4x4f_CreateProjectionFov(&projection, GRAPHICS_VULKAN, projection_views[i].fov, 0.01, 1024);
 	       //Combine into view-projection matrix
 	       //TODO: Learn this math better. Can we reverse the operands? It looks like it is not possible.
-	       XrMatrix4x4f_Multiply(&view_projection, &projection, &view);
+	       XrMatrix4x4f_Multiply(view_projection, &projection, &view);
 	       //Send view-projection matrix to GPU
-
 	       //Model matrix will be sent along with vertex coordinates. 
 	       
 	       //Wait for swapchain image to be available
@@ -2227,6 +2227,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 			  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			  struct time_wrapper *frame_time,//Make sure to have pipeline_count pipelines
 			  vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* pipelines,
+			  VkPipelineLayout *pipeline_layout,
                           //Create the framebuffers after the created pipeline:
 			  //https://vulkan-tutorial.com/Drawing_a_triangle/Drawing/Framebuffers
 			  //This is then used to create VkRenderPassBeginInfo
@@ -2247,6 +2248,9 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 
      //TODO: Make this not hardcoded
      uint32_t render_queue_index = vk_wdevice->vk_queue_list.graphics_queue_index;
+
+     //Location of Model-View-Projection matrices (we need to reference these in the shader)
+     XrMatrix4x4f model, view_projection;
      
      //Start command buffer
      if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
@@ -2327,6 +2331,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  time_message("Bound pipeline");
 	  //Fails there ^
 	  //Draw once per render pass
+	  vkCmdPushConstants(vk_cmd_buf, VK_PIPELINE_LAYOUT
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
 	  time_message("vkCmdDraw");
 	  vkCmdEndRenderPass(vk_cmd_buf);
@@ -2358,6 +2363,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      looping = 1;
      while (looping) {
 	  if (submit_render(xr_session_ptr, xr_vct, reference_space_view,
+			    &model, &view_projection,
 			    frame_time, vk_wdevice,
 			    framewait, render_queue_index,
 			    1, &col_verts_submit_info, swapchains)){
