@@ -2232,7 +2232,6 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 			  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			  struct time_wrapper *frame_time,//Make sure to have pipeline_count pipelines
 			  vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* pipelines,
-			  VkPipelineLayout *pipeline_layout,
                           //Create the framebuffers after the created pipeline:
 			  //https://vulkan-tutorial.com/Drawing_a_triangle/Drawing/Framebuffers
 			  //This is then used to create VkRenderPassBeginInfo
