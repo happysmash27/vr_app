@@ -2261,7 +2261,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
      VkPushConstantRange mvp_push_constant_range = {
 	  .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
 	  .offset = 0,
-	  .size = sizeof(mvp_pushconstant);
+	  .size = sizeof(mvp_pushconstant)
      };
      VkPipelineLayoutCreateInfo vk_mvp_pipeline_layout_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
