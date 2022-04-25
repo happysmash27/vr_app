@@ -21,14 +21,23 @@ in layout(location=1) uvec4 in_vertcol;
 //To further optimise for huge amounts of objects, it may be necessary to store animations only for values that actually change, e.g, only position and rotation for a train whose scale remains constant.
 //At that point of millions of objects, though, one begins to worry about actual storage and bandwidth limits of storing the coordinates of that many, and it will probably need to be stored every frame for that many, as what else would create so many objects other than a simulation?
 //Blender GLTF exporter appears to export everything frame-by-frame, and it would be complicated to implement anything else in-shader, so that is why we take a frame-by-frame approach at first
-uniform layout(binding=0) mat4 model;
+//uniform layout(binding=0) mat4 model;
+
 //View-projection matrix to multiply by each model for our model-view-projection matrix
 //push_constant layout because we will need to update this every time
-uniform layout(push_constant) mat4 view_projection;
+//uniform layout(push_constant) mat4 view_projection;
+
+//For now just use a push constant for both
+uniform layout(push_constant) mvp {
+     mat4 view_projection;
+     mat4 model;
+} mvp;
+
+
 //Linking out to the subsequent stage
 out layout(location=0) vec4 out_vertcol;
 
 void main(){
-     gl_Position = view_projection * model * in_vertex;
+     gl_Position = mvp.view_projection * mvp.model * in_vertex;
      out_vertcol = in_vertcol/255;
 }
