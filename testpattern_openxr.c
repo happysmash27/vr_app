@@ -2231,7 +2231,8 @@ struct mvp_pushconstant{
 int render_col_verts_loop(XrSession *xr_session_ptr,
 			  XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			  struct time_wrapper *frame_time,//Make sure to have pipeline_count pipelines
-			  vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf, VkPipeline* pipelines,
+			  vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf,
+			  VkPipeline* pipelines, VkPipelineLayout* pipeline_layout,
                           //Create the framebuffers after the created pipeline:
 			  //https://vulkan-tutorial.com/Drawing_a_triangle/Drawing/Framebuffers
 			  //This is then used to create VkRenderPassBeginInfo
@@ -2255,29 +2256,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 
      //Model-View-Projection matrices storage (we need to reference these in the shader)
      struct mvp_pushconstant mvp_pushconstant;
-
-     //Pipeline layout for MVP
-     VkPushConstantRange mvp_push_constant_range = {
-	  .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-	  .offset = 0,
-	  .size = sizeof(mvp_pushconstant)
-     };
-     VkPipelineLayoutCreateInfo vk_mvp_pipeline_layout_create_info = {
-	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-	  .pNext = NULL,
-	  .flags = 0,
-	  .setLayoutCount = 0,
-	  .pSetLayouts = NULL,
-	  .pushConstantRangeCount = 1,
-	  .pPushConstantRanges = &mvp_push_constant_range
-     };
-     VkPipelineLayout mvp_pipeline_layout;
-     vk_result = vkCreatePipelineLayout(vk_wdevice->vk_device, &vk_mvp_pipeline_layout_create_info, NULL, &mvp_pipeline_layout);
-     if (vk_result<0){
-	  error_vulkan_message(vk_result, "create Vulkan pipeline layout");
-     }
        
-     
      //Start command buffer
      if (init_primary_vk_command_buffer(0, vk_cmd_buf)){
 	  //This function has its own error message, so an fprintf is not needed here
@@ -2360,7 +2339,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  time_message("Bound pipeline");
 	  //Fails there ^
 	  //Push constants
-	  vkCmdPushConstants(vk_cmd_buf, mvp_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, mvp_push_constant_range.size, (void*)&mvp_pushconstant);
+	  vkCmdPushConstants(vk_cmd_buf, *pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(struct mvp_pushconstant), (void*)&mvp_pushconstant);
 	  //Draw once per render pass
 	  vkCmdDraw(vk_cmd_buf, col_vert_count, 1, 0, 0);
 	  time_message("vkCmdDraw");
@@ -2412,7 +2391,7 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
 			    XrViewConfigurationType xr_vct, XrSpace *reference_space_view,
 			    struct time_wrapper *frame_time,//Remember: pipeline_cuont pipelines
 			    vk_device_wrapper *vk_wdevice, VkCommandBuffer vk_cmd_buf,
-			    VkPipeline* vk_pipelines,
+			    VkPipeline* vk_pipelines, VkPipelineLayout* pipeline_layout,
 			    xr_swapchains_wrapper *swapchains, VkRenderPass* render_passes, vk_framewait* framewait){
      col_verts_device coltriangle;
      if (create_coltriangle(vk_wdevice, vk_cmd_buf, &coltriangle)){
@@ -2422,7 +2401,8 @@ int render_coltriangle_loop(XrSession *xr_session_ptr,
      time_message("Created coltriangle");
 
      if (render_col_verts_loop(xr_session_ptr, xr_vct, reference_space_view,
-			       frame_time, vk_wdevice, vk_cmd_buf, vk_pipelines,
+			       frame_time, vk_wdevice, vk_cmd_buf,
+			       vk_pipelines, pipeline_layout,
 			       3, &coltriangle, swapchains, render_passes, framewait)){
 	  free_col_verts_device(vk_wdevice, &coltriangle);
 	  return 1;
@@ -2914,6 +2894,13 @@ void *create_graphics_pipeline_thread(void *in_void){
      //Create pipeline layout
      //This is used to specity uniform values
      VkPipelineLayout* pipeline_layout = in_struct->pipeline_layout;
+     //for our Model-View-Projection matrix push constants
+     //Eventually we may want to put the model matrices in a uniform, but for now, we just use a push-constant
+     VkPushConstantRange mvp_push_constant_range = {
+	  .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+	  .offset = 0,
+	  .size = sizeof(struct mvp_pushconstant)
+     };
      VkPipelineLayoutCreateInfo pipeline_layout_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
 	  .pNext = NULL,
@@ -2921,8 +2908,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //For now, for our test, we do not have anything we need to initialise here
 	  .setLayoutCount = 0,
 	  .pSetLayouts = NULL,
-	  .pushConstantRangeCount = 0,
-	  .pPushConstantRanges = NULL
+	  .pushConstantRangeCount = 1,
+	  .pPushConstantRanges = &mvp_push_constant_range
      };
 	  
      vk_result = vkCreatePipelineLayout(vk_device, &pipeline_layout_createinfo, NULL, pipeline_layout);
@@ -3643,7 +3630,7 @@ int main (int argc, char **argv) {
 				&vk_device_wrapper, vk_cmd_buf_arr[0],
 				//Remember: swapchains->count pipelines
 				//TODO: Oh dear oh dear please unify this count being in 3 places at once!
-				vk_pipelines_ptr, &xr_swapchains, vk_render_passes, &framewait[0])){
+				vk_pipelines_ptr, &pipeline_layout, &xr_swapchains, vk_render_passes, &framewait[0])){
 	  fprintf(stderr, "render_coltriangle_loop() failed!");
 	  vkDestroyPipelineLayout(vk_device_wrapper.vk_device, pipeline_layout, NULL);
 	  destroy_render_passes(&vk_device_wrapper, 1, vk_render_passes);
