@@ -995,7 +995,8 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       .next = NULL,
 	       .createFlags = create_flags,
 	       //.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
-	       .usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+	       //.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT,
+	       .usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT,
 	       .format = img_format,
 	       //Not sure what this should be, so using 1 for now
 	       //The example uses som GetSupportedSwapchainSampleCount function. Look into that
