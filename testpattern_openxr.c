@@ -2081,6 +2081,7 @@ int submit_render(XrSession *xr_session_ptr,
 	       
 	       //Start getting swapchain images to render to
 	       char acquire_swapchains_successful = 0;
+	       //HERE! This, I think, is what is needed to determine where to render to. 
 	       uint32_t swapchain_index;
 	       //TODO: Ensure that this works
 	       uint32_t swapchain_img_count = swapchains->swapchain[i].layers;
