@@ -1035,7 +1035,8 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  }
 
 	  //Image views for each image
-	  VkImageView image_view_attachments[swapchain_img_count];
+	  uint32_t attachment_count = vc_info->image_layers[i];
+	  VkImageView image_view_attachments[attachment_count];
 	  VkImageViewCreateInfo image_view_createinfo = {
 	       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
 	       .pNext = NULL,
@@ -1058,7 +1059,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 		    .layerCount = vc_info->image_layers[i]
 	       }
 	  };
-	  for (uint32_t j = 0; j<swapchain_img_count; j++){
+	  for (uint32_t j = 0; j<attachment_count; j++){
 	       image_view_createinfo.image = swapchain_imgs[j].image;
 	       vk_result = vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
 	       if (vk_result<0){
@@ -1073,7 +1074,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       .pNext = NULL,
 	       .flags = 0,
 	       .renderPass = render_passes[0],
-	       .attachmentCount = 1,
+	       .attachmentCount = attachment_count,
 	       .pAttachments = image_view_attachments,
 	       .width = swapchains->swapchain[i].width,
 	       .height = swapchains->swapchain[i].height,
