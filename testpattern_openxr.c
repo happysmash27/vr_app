@@ -1055,7 +1055,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 		    .baseMipLevel = 0,
 		    .levelCount = 1,
 		    .baseArrayLayer = 0,
-		    .layerCount = 1
+		    .layerCount = vc_info->image_layers[i]
 	       }
 	  };
 	  for (uint32_t j = 0; j<swapchain_img_count; j++){
@@ -1077,7 +1077,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       .pAttachments = image_view_attachments,
 	       .width = swapchains->swapchain[i].width,
 	       .height = swapchains->swapchain[i].height,
-	       .layers = swapchain_img_count//TODO: wait what?? Hmm, but... should I have 1 attachment, how?
+	       .layers = vc_info->image_layers[i]//TODO: wait what?? Hmm, but... should I have 1 attachment, how?
 	       //TODO: Figure out how to properly create attachments for multiview
 	  };
 	  vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk);
