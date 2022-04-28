@@ -1078,7 +1078,8 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       .pNext = NULL,
 	       .flags = 0,
 	       .renderPass = render_passes[0],
-	       .attachmentCount = attachment_count,
+	       //We only point to one attachment. Each attachment is for colour, depth, etc, not for entirely different frames like OpenXR appears to give us. 
+	       .attachmentCount = 1,
 	       .pAttachments = image_view_attachments,
 	       .width = swapchains->swapchain[i].width,
 	       .height = swapchains->swapchain[i].height,
@@ -1086,11 +1087,12 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       //TODO: Figure out how to properly create attachments for multiview
 	  };
 	  for (uint32_t j = 0; j<*swapchain_buf_count; j++){
-	    vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk[j]);
-	    if (vk_result<0){
-	      error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
-	      return 1;
-	    }
+	       framebuffer_createinfo.pAttachments = image_view_attachments[j];
+	       vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk[j]);
+	       if (vk_result<0){
+		    error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
+		    return 1;
+	       }
 	  }
      }
 
