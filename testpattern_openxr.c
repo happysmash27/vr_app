@@ -935,7 +935,9 @@ typedef struct xr_swapchain_wrapper {
      uint32_t layers;
      unsigned char initialised;
      XrSwapchain swapchain_xr;
-     VkFramebuffer framebuffer_vk;
+     //Attempt to use one framebuffer per swapchain image to fix flickering
+     uint32_t swapchain_buf_count;
+     VkFramebuffer* framebuffer_vk;
 } xr_swapchain_wrapper;
 
 typedef struct xr_swapchains_wrapper {
@@ -1019,17 +1021,19 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 
 	  //Use swapchain to initialise VkImages
 	  //Get indexes of swapchain images to acquire
-	  uint32_t swapchain_img_count;
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, &swapchain_img_count, NULL);
+	  uint32_t* swapchain_buf_count = &(swapchains->swapchain[i].swapchain_buf_count);
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, 0, swapchain_buf_count, NULL);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "retrieve swapchain image number");
 	  }
+	  //Create swapchain_buf_count framebuffer_vks
+	  swapchains->swapchain[i].framebuffer_vk = calloc(*swapchain_buf_count, sizeof(VkFramebuffer));
 	  //Appears to be 1 swapchain image per multiview layer if static, 3 if not.
 	  //So it is triple-buffered? 
-	  fprintf(stderr, "Number of swapchain images in swapchain %u: %u\n", i, swapchain_img_count);
-	  XrSwapchainImageVulkanKHR swapchain_imgs[swapchain_img_count];
+	  fprintf(stderr, "Number of swapchain images in swapchain %u: %u\n", i, *swapchain_buf_count);
+	  XrSwapchainImageVulkanKHR swapchain_imgs[*swapchain_buf_count];
 	  //TODO: Spec says they should always be identical. Only do this once? 
-	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, swapchain_img_count, &swapchain_img_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
+	  xr_result = xrEnumerateSwapchainImages(swapchains->swapchain[i].swapchain_xr, *swapchain_buf_count, swapchain_buf_count, (XrSwapchainImageBaseHeader *)&swapchain_imgs);
 	  if (XR_FAILED(xr_result)){
 	       error_openxr_message(xr_result, "enumerate swapchain images");
 	  }
@@ -1081,10 +1085,12 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       .layers = vc_info->image_layers[i]//TODO: wait what?? Hmm, but... should I have 1 attachment, how?
 	       //TODO: Figure out how to properly create attachments for multiview
 	  };
-	  vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk);
-	  if (vk_result<0){
-	       error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
-	       return 1;
+	  for (uint32_t j = 0; j<*swapchain_buf_count; j++){
+	    vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk[j]);
+	    if (vk_result<0){
+	      error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
+	      return 1;
+	    }
 	  }
      }
 
@@ -1115,6 +1121,8 @@ int destroy_openxr_swapchains(xr_swapchains_wrapper *swapchains){
      //This is fine, since if a single swapchain wasn't initialised, none of the ones after it will be either
      //Test this in the future; edge conditions are very unlikely to be met so could be cause for bugs
      for (uint32_t i=0; i<swapchains->count && swapchains->swapchain[i].initialised; i++){
+	  free(swapchains->swapchain[i].framebuffer_vk);
+	  
 	  fprintf(stderr, "Destroying OpenXR swapchain %d... \n", i);
 	  xr_result = xrDestroySwapchain(swapchains->swapchain[i].swapchain_xr);
 	  
@@ -2084,9 +2092,11 @@ int submit_render(XrSession *xr_session_ptr,
 	       //HERE! This, I think, is what is needed to determine where to render to. 
 	       uint32_t swapchain_index;
 	       //TODO: Ensure that this works
-	       uint32_t swapchain_img_count = swapchains->swapchain[i].layers;
-	       fprintf(stderr, "Number of layers for swapchain %u: %u\n", i, swapchain_img_count);
-	       for (uint32_t j=0; j<swapchain_img_count; j++){
+	       uint32_t swapchain_layer_count = swapchains->swapchain[i].layers;
+	       fprintf(stderr, "Number of layers for swapchain %u: %u\n", i, swapchain_layer_count);
+	       //For future use? The previous name of swapchain_layer_count was swapchain_img_count
+	       //fprintf(stderr, "Number of swapchain images for swapchain %u: %u\n", i, 
+	       for (uint32_t j=0; j<swapchain_layer_count; j++){
 		    xr_result = xrAcquireSwapchainImage(swapchains->swapchain[i].swapchain_xr, NULL, &swapchain_index);
 		    if (XR_FAILED(xr_result)){
 			 if (xr_result == XR_ERROR_CALL_ORDER_INVALID){
