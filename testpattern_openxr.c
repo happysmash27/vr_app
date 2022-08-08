@@ -3277,7 +3277,7 @@ int main (int argc, char **argv) {
      //global_engine_name = ENGINE_NAME;
      //global_engine_version = ENGINE_VERSION;
 
-     unsigned char multiview_override = 0;
+     unsigned char multiview_override = 1;
 
      //These go at the beginning so we can run our functions which wait for them to be initialised immediately
      XrInstance xr_instance = XR_NULL_HANDLE;
