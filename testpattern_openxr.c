@@ -2954,6 +2954,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      //This is where we do multiview
      //First create VkRenderPassMultiviewCreateInfo
      //TODO: Use VkRenderPassMultiviewCreateInfoKHR instead if we are on Vulkan 1.0 and need to use it as an extension
+     //"There should be one subpass, and no subpass dependencies are needed because there's just 1 subpass" -- https://discord.com/channels/556527313823596604/760868127415336990/1006026704172617788
      uint32_t subpass_count = 1;
 
      //Variables which will be used outside of if scope
@@ -3024,7 +3025,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //TODO: On second thought, I don't think this is how view masks work
 	  multiview_createinfo.pViewMasks = view_masks;
 	  //There are this many view offsets therefore it must be equivilent to view_count?
-	  dependency_count = view_count;
+	  //dependency_count = view_count;
+	  //NO: "There should be one subpass, and no subpass dependencies are needed because there's just 1 subpass" -- https://discord.com/channels/556527313823596604/760868127415336990/1006026704172617788
 	  multiview_createinfo.dependencyCount = dependency_count;
 	  //There is no OpenXR API to get IPD?!??
 	  multiview_createinfo.pViewOffsets = view_offsets;
