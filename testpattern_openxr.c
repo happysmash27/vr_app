@@ -535,9 +535,8 @@ int create_vulkan_device(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 
      //For multiview
      //TODO: Fallback if multiview is not supported?
-     struct VkPhysicalDeviceFeatures enabled_vk_physical_device_features = {
-	  .multiViewport = VK_TRUE
-     };
+     struct VkPhysicalDeviceFeatures enabled_vk_physical_device_features = {0};
+     enabled_vk_physical_device_features.multiViewport = VK_TRUE;
      struct VkDeviceCreateInfo vk_device_create_info = {
 	  .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
 	  .pNext = NULL,
