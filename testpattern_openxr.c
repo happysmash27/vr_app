@@ -1091,7 +1091,8 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       //TODO: Figure out how to properly create attachments for multiview
 	  };
 	  for (uint32_t j = 0; j<*swapchain_buf_count; j++){
-	       framebuffer_createinfo.pAttachments = image_view_attachments[j];
+	       //TODO: Should I only have one swapchain buffer??
+	       framebuffer_createinfo.pAttachments = &image_view_attachments[j];
 	       vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk[j]);
 	       if (vk_result<0){
 		    error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
