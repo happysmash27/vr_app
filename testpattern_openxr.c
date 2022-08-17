@@ -2466,6 +2466,7 @@ void get_multiview_image_count(view_configuration_info* vc_info){
 //Warning: vc_info->needed_image_sizes[] and vc_info->needed_image_layers[] both must be at least resolution_count long
 void fill_multiview_image_counts(view_configuration_info* vc_info){
      uint32_t image_count = vc_info->image_count;
+     //TODO: Do we really need all this logging? 
      time_message("Filling %d multiview image counts", image_count);
      XrViewConfigurationView* vcvs = vc_info->vcvs;
      imgsize* imgsizes = vc_info->image_sizes;
