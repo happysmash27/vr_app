@@ -2446,15 +2446,18 @@ void get_multiview_image_count(view_configuration_info* vc_info){
      uint32_t resolution_count = 0;
      for (uint32_t i = 0; i<view_count; i++){
 	  unsigned char found_match = 0;
+	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolution_count);
 	  for (uint32_t j = 0; j<resolution_count&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == widths[j] && vcvs[i].recommendedImageRectHeight == heights[j]){
 		    found_match = 1;
+		    fprintf(stderr, "Found match for resolution %d: %dx%d!\n", j, widths[j], heights[j]);
 	       }
 	  }
 	  if (!found_match){
-	       resolution_count++;
 	       widths[resolution_count] = vcvs[i].recommendedImageRectWidth;
 	       heights[resolution_count] = vcvs[i].recommendedImageRectHeight;
+	       fprintf(stderr, "No match found! Added %dx%d to resolution list.\n", widths[resolution_count], heights[resolution_count]);
+	       resolution_count++;
 	  }
      }
      vc_info->image_count = resolution_count;
