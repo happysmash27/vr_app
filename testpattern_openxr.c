@@ -2466,11 +2466,13 @@ void get_multiview_image_count(view_configuration_info* vc_info){
 //Warning: vc_info->needed_image_sizes[] and vc_info->needed_image_layers[] both must be at least resolution_count long
 void fill_multiview_image_counts(view_configuration_info* vc_info){
      uint32_t image_count = vc_info->image_count;
+     time_message("Filling %d multiview image counts", image_count);
      XrViewConfigurationView* vcvs = vc_info->vcvs;
      imgsize* imgsizes = vc_info->image_sizes;
      uint32_t* image_layers = vc_info->image_layers;
      uint32_t resolutions_added = 0;
      for (uint32_t i=0; i<image_count; i++){
+	  fprintf(stderr, "Loop %d.\n", i);
 	  unsigned char found_match = 0;
 	  for (uint32_t j=0; j<resolutions_added&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
@@ -2478,11 +2480,15 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
 	       }
 	  }
 	  if (!found_match){
+	       //TODO: Check this
+	       //Initialise layer count to 0 for this resolution
+	       image_layers[resolutions_added] = 0;
 	       imgsizes[resolutions_added].width = vcvs[i].recommendedImageRectWidth;
 	       imgsizes[resolutions_added].height = vcvs[i].recommendedImageRectWidth;
 	       resolutions_added++;
 	  }
-	  image_layers[resolutions_added]++;
+	  image_layers[resolutions_added-1]++;
+	  fprintf(stderr, "Image layers for image %d: %d\n", resolutions_added-1, image_layers[resolutions_added-1]);
      }
 }
 
