@@ -2335,7 +2335,7 @@ int render_col_verts_loop(XrSession *xr_session_ptr,
 	  //Yes, these two are not specified as a pointers
 	  //Must be those kinds of properties that is in fact a pointer in themselves
 	  render_pass_begininfo[i].renderPass = render_passes[i];
-	  render_pass_begininfo[i].framebuffer = swapchains->swapchain[i].framebuffer_vk;
+	  render_pass_begininfo[i].framebuffer = *(swapchains->swapchain[i].framebuffer_vk);
 	  render_pass_begininfo[i].renderArea.offset.x = 0;
 	  render_pass_begininfo[i].renderArea.offset.y = 0;
 	  render_pass_begininfo[i].renderArea.extent.width = swapchains->swapchain[i].width;
