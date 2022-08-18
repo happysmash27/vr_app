@@ -1043,10 +1043,9 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  }
 
 	  //Image views for each image
-	  //It appears, that each framebuffer needs its own attachment. See for loop with attachment_count EDIT: No, looks like image_layers[i] was just wrong size!
-	  //uint32_t attachment_count = vc_info->image_layers[i] * (*swapchain_buf_count);
+	  //There should be one attachment, per layer?
 	  uint32_t attachment_count = vc_info->image_layers[i];
-	  fprintf(stderr, "Attachment count: layer count %d multiplied by %d swapchain buffers = %d\n", vc_info->image_layers[i], *swapchain_buf_count, attachment_count);
+	  fprintf(stderr, "Attachment count for swapchain %d: %d\n", i, attachment_count);
 	  VkImageView image_view_attachments[attachment_count];
 	  VkImageViewCreateInfo image_view_createinfo = {
 	       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -2517,36 +2516,6 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
 	       resolutions_added++;
 	  }
      }
-     /*
-     //Per get_multiview_image_count(), we have one image per resolution
-     uint32_t resolution_count = vc_info->image_count;
-     //TODO: Do we really need all this logging? 
-     time_message("Filling %d multiview image counts", resolution_count);
-     XrViewConfigurationView* vcvs = vc_info->vcvs;
-     //These are the arrays, which we must fill
-     imgsize* imgsizes = vc_info->image_sizes;
-     uint32_t* image_layers = vc_info->image_layers;
-     //For each resolution, how many vcvs share it?
-     //i is the number of resolutions added
-     for (uint32_t resolutions_added = 0, uint32_t i = 0; i<resolution_count; i++){
-	  fprintf(stderr, " %d.\n", i);
-	  unsigned char found_match = 0;
-	  for (uint32_t j=0; j<resolutions_added&&!found_match; j++){
-	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
-		    found_match = 1;
-	       }
-	  }
-	  if (!found_match){
-	       //TODO: Check this
-	       //Initialise layer count to 0 for this resolution
-	       image_layers[resolutions_added] = 0;
-	       imgsizes[resolutions_added].width = vcvs[i].recommendedImageRectWidth;
-	       imgsizes[resolutions_added].height = vcvs[i].recommendedImageRectWidth;
-	       resolutions_added++;
-	  }
-	  image_layers[resolutions_added-1]++;
-	  fprintf(stderr, "Image layers for image %d: %d\n", resolutions_added-1, image_layers[resolutions_added-1]);
-     }*/
 }
 
 void one_fill_vcinfo_image_counts(view_configuration_info* vc_info){
