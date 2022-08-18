@@ -1043,7 +1043,9 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  }
 
 	  //Image views for each image
-	  uint32_t attachment_count = vc_info->image_layers[i];
+	  //It appears, that each framebuffer needs its own attachment. See for loop with attachment_count
+	  uint32_t attachment_count = vc_info->image_layers[i] * (*swapchain_buf_count);
+	  fprintf(stderr, "Attachment count: layer count %d multiplied by %d swapchain buffers = %d\n", vc_info->image_layers[i], *swapchain_buf_count, attachment_count);
 	  VkImageView image_view_attachments[attachment_count];
 	  VkImageViewCreateInfo image_view_createinfo = {
 	       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -1068,6 +1070,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	       }
 	  };
 	  for (uint32_t j = 0; j<attachment_count; j++){
+	       fprintf(stderr, "Creating attachment %d\n", j);
 	       image_view_createinfo.image = swapchain_imgs[j].image;
 	       vk_result = vkCreateImageView(vk_wdevice->vk_device, &image_view_createinfo, NULL, &image_view_attachments[j]);
 	       if (vk_result<0){
