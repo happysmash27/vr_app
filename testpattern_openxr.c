@@ -1093,6 +1093,7 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  for (uint32_t j = 0; j<*swapchain_buf_count; j++){
 	       //TODO: Should I only have one swapchain buffer??
 	       framebuffer_createinfo.pAttachments = &image_view_attachments[j];
+	       fprintf(stderr, "Creating framebuffer %d for swapchain %d\n", j, i);
 	       vk_result = vkCreateFramebuffer(vk_wdevice->vk_device, &framebuffer_createinfo, NULL, &swapchains->swapchain[i].framebuffer_vk[j]);
 	       if (vk_result<0){
 		    error_vulkan_message(vk_result, "create Vulkan framebuffer for swapchain %d", i);
