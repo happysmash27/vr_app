@@ -2510,6 +2510,7 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
 	       image_layers[j]++;
 	       fprintf(stderr, "Found match %d for view %d in resolution %d: %dx%d!\n", image_layers[j], i, j, imgsizes[j].width, imgsizes[j].height);
 	  } else {
+	       image_layers[resolutions_added] = 1;
 	       imgsizes[resolutions_added].width = vcvs[i].recommendedImageRectWidth;
 	       imgsizes[resolutions_added].height = vcvs[i].recommendedImageRectHeight;
 	       fprintf(stderr, "No match found for resolution %d! Added %dx%d to resolution list.\n", i, imgsizes[resolutions_added].width, imgsizes[resolutions_added].height);
