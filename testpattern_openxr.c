@@ -1043,8 +1043,9 @@ int init_xr_vk_swapchains(XrInstance *xr_instance_ptr, XrSystemId *xr_system_id,
 	  }
 
 	  //Image views for each image
-	  //It appears, that each framebuffer needs its own attachment. See for loop with attachment_count
-	  uint32_t attachment_count = vc_info->image_layers[i] * (*swapchain_buf_count);
+	  //It appears, that each framebuffer needs its own attachment. See for loop with attachment_count EDIT: No, looks like image_layers[i] was just wrong size!
+	  //uint32_t attachment_count = vc_info->image_layers[i] * (*swapchain_buf_count);
+	  uint32_t attachment_count = vc_info->image_layers[i];
 	  fprintf(stderr, "Attachment count: layer count %d multiplied by %d swapchain buffers = %d\n", vc_info->image_layers[i], *swapchain_buf_count, attachment_count);
 	  VkImageView image_view_attachments[attachment_count];
 	  VkImageViewCreateInfo image_view_createinfo = {
@@ -2442,22 +2443,31 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
      }
 }
 
+//Pre-scans many resolutions there are (and therefore how many images to have)
+// so that an array can be allocated for fill_multiview_image_counts()
+// without having to use malloc, realloc, or having an array size larger than the actual amount of images
+//If this function is modified, it is likely that fill_multiview_image_counts should be modified at the same time, as they share essentially the same algorithm
+//One image, per resolution
 void get_multiview_image_count(view_configuration_info* vc_info){
      uint32_t view_count = vc_info->view_count;
      XrViewConfigurationView* vcvs = vc_info->vcvs;
      uint32_t widths[view_count];
      uint32_t heights[view_count];
+     //resolutinos_count is equivilent to resolutions_added in fill_multiview_image_counts
      uint32_t resolution_count = 0;
      for (uint32_t i = 0; i<view_count; i++){
 	  unsigned char found_match = 0;
 	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolution_count);
-	  for (uint32_t j = 0; j<resolution_count&&!found_match; j++){
+	  uint32_t j;
+	  for (j = 0; j<resolution_count&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == widths[j] && vcvs[i].recommendedImageRectHeight == heights[j]){
 		    found_match = 1;
-		    fprintf(stderr, "Found match for resolution %d: %dx%d!\n", j, widths[j], heights[j]);
+		    break;
 	       }
 	  }
-	  if (!found_match){
+	  if (found_match){
+	       fprintf(stderr, "Found match for view %d in resolution %d: %dx%d!\n", i, j, widths[j], heights[j]);
+	  } else {
 	       widths[resolution_count] = vcvs[i].recommendedImageRectWidth;
 	       heights[resolution_count] = vcvs[i].recommendedImageRectHeight;
 	       fprintf(stderr, "No match found! Added %dx%d to resolution list.\n", widths[resolution_count], heights[resolution_count]);
@@ -2467,17 +2477,58 @@ void get_multiview_image_count(view_configuration_info* vc_info){
      vc_info->image_count = resolution_count;
 }
 
+//Scan for resolutions, and put them in the image_sizes array
+//     and, for each image size, count how many images share it so we can add that many layers, for each resolution
+//For each image, the layer count of it should coorespond to however many images share that resolution.
 //Warning: vc_info->needed_image_sizes[] and vc_info->needed_image_layers[] both must be at least resolution_count long
+//If this function is modified, it is likely that get_multiview_image_count should be modified at the same time, as they share essentially the same algorithm
 void fill_multiview_image_counts(view_configuration_info* vc_info){
-     uint32_t image_count = vc_info->image_count;
-     //TODO: Do we really need all this logging? 
-     time_message("Filling %d multiview image counts", image_count);
+     uint32_t view_count = vc_info->view_count;
      XrViewConfigurationView* vcvs = vc_info->vcvs;
+     //These are the arrays, which we must fill
+     //imgsizes is equivilent to the widths and heights arrays in get_multiview_image_count
      imgsize* imgsizes = vc_info->image_sizes;
      uint32_t* image_layers = vc_info->image_layers;
+     //resolutions_added is equivilent to resolution_count in get_multiview_image_count()
      uint32_t resolutions_added = 0;
-     for (uint32_t i=0; i<image_count; i++){
-	  fprintf(stderr, "Loop %d.\n", i);
+     for (uint32_t i = 0; i<view_count; i++){
+	  unsigned char found_match = 0;
+	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolution_count);
+	  //For this image, check to see if any existing resolutions have its resolution
+	  //If it does, we should add one to the number of images (image layers) that share that resolution
+	  //Otherwise, add the resolution to the list
+	  //In the first iteration, this will not run as no new resolutions have been added
+	  uint32_t j; //j is the index of an existing resolution
+	  for (j = 0; j<resolutions_added&&!found_match; j++){
+	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
+		    found_match = 1;
+		    fprintf(stderr, "Found match for resolution %d: %dx%d!\n", j, imgsizes[j].width, imgsizes[j].height);
+		    break;
+	       }
+	  }
+	  if (found_match){
+	       image_layers[j]++;
+	       fprintf(stderr, "Found match %d for view %d in resolution %d: %dx%d!\n", image_layers[j], i, j, imgsizes[j].width, imgsizes[j].height);
+	  } else {
+	       imgsizes[resolutions_added].width = vcvs[i].recommendedImageRectWidth;
+	       imgsizes[resolutions_added].height = vcvs[i].recommendedImageRectHeight;
+	       fprintf(stderr, "No match found for resolution %d! Added %dx%d to resolution list.\n", i, imgsizes[resolutions_added].width, imgsizes[resolutions_added].height);
+	       resolutions_added++;
+	  }
+     }
+     /*
+     //Per get_multiview_image_count(), we have one image per resolution
+     uint32_t resolution_count = vc_info->image_count;
+     //TODO: Do we really need all this logging? 
+     time_message("Filling %d multiview image counts", resolution_count);
+     XrViewConfigurationView* vcvs = vc_info->vcvs;
+     //These are the arrays, which we must fill
+     imgsize* imgsizes = vc_info->image_sizes;
+     uint32_t* image_layers = vc_info->image_layers;
+     //For each resolution, how many vcvs share it?
+     //i is the number of resolutions added
+     for (uint32_t resolutions_added = 0, uint32_t i = 0; i<resolution_count; i++){
+	  fprintf(stderr, " %d.\n", i);
 	  unsigned char found_match = 0;
 	  for (uint32_t j=0; j<resolutions_added&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == imgsizes[j].width && vcvs[i].recommendedImageRectHeight == imgsizes[j].height){
@@ -2494,7 +2545,7 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
 	  }
 	  image_layers[resolutions_added-1]++;
 	  fprintf(stderr, "Image layers for image %d: %d\n", resolutions_added-1, image_layers[resolutions_added-1]);
-     }
+     }*/
 }
 
 void one_fill_vcinfo_image_counts(view_configuration_info* vc_info){
@@ -2510,7 +2561,8 @@ void one_fill_vcinfo_image_counts(view_configuration_info* vc_info){
 }
 	  
 
-//This should either be 1, or 0, so it is easily multiplied
+//Use multiview only if an image has more than one layer
+//The output should either be 1, or 0, so it is easily multiplied
 void vc_info_init_use_multiview(view_configuration_info* vc_info){
      uint32_t image_count = vc_info->image_count;
      uint32_t* image_layers = vc_info->image_layers;
