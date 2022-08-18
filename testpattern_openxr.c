@@ -2493,7 +2493,7 @@ void fill_multiview_image_counts(view_configuration_info* vc_info){
      uint32_t resolutions_added = 0;
      for (uint32_t i = 0; i<view_count; i++){
 	  unsigned char found_match = 0;
-	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolution_count);
+	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolutions_added);
 	  //For this image, check to see if any existing resolutions have its resolution
 	  //If it does, we should add one to the number of images (image layers) that share that resolution
 	  //Otherwise, add the resolution to the list
