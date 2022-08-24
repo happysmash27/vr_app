@@ -2999,10 +2999,15 @@ void *create_graphics_pipeline_thread(void *in_void){
      uint32_t subpass_count = 1;
 
      //Variables which will be used outside of if scope
-     XrView xr_views[view_count];
+     //XrView xr_views[view_count];
      uint32_t view_masks[subpass_count];
-     int32_t view_offsets[view_count];
      uint32_t dependency_count = 0;
+     //pViewOffsets is a pointer to an array of dependencyCount view offsets, one for each dependency. If dependencyCount is zero, each dependency’s view offset is treated as zero. Each view offset controls which views in the source subpass the views in the destination subpass depend on.
+     int32_t view_offsets[dependency_count];
+     for (uint32_t i=0; i<dependency_count; i++){
+	  view_offsets[i] = 0;
+     }
+     
      VkRenderPassMultiviewCreateInfo multiview_createinfo = {
 	  .sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO,
 	  .pNext = NULL
@@ -3033,7 +3038,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  time_message("Retrieved current XrTime");
 
 	  //Finally get the view offsets
-	  struct XrViewLocateInfo view_locate_info = {
+	  /*struct XrViewLocateInfo view_locate_info = {
 	       .type = XR_TYPE_VIEW_LOCATE_INFO,
 	       .next = NULL,
 	       .viewConfigurationType = vc_info->xr_vct,
@@ -3062,7 +3067,7 @@ void *create_graphics_pipeline_thread(void *in_void){
 	       view_offsets[i] = xr_views[i].pose.position.x;
 	       //Wait, pose position is floating point?? But view_offsets is int32. Clearly this is not correct code!
 	       fprintf(stderr, "View offset for view %d: %f\n", i, xr_views[i].pose.position.x);
-	  }
+	  }*/
 
 	  //Link info to multiview_createinfo
 	  
