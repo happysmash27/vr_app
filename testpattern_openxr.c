@@ -3050,6 +3050,11 @@ void *create_graphics_pipeline_thread(void *in_void){
 				    view_count_output,
 				    &view_count_output,
 				    xr_views);
+	  //TODO: This error was not handled before. Check for other unhandled XrResults and VkResults
+	  if (XR_FAILED(xr_result)){
+	       error_openxr_message(xr_result, "get view and projection info");
+	       pthread_exit((void*)1);
+	  }
 
 
 	  //Record view offsets
