@@ -3060,6 +3060,8 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //Record view offsets
 	  for (uint32_t i=0; i<view_count; i++){
 	       view_offsets[i] = xr_views[i].pose.position.x;
+	       //Wait, pose position is floating point?? But view_offsets is int32. Clearly this is not correct code!
+	       fprintf(stderr, "View offset for view %d: %f\n", i, xr_views[i].pose.position.x);
 	  }
 
 	  //Link info to multiview_createinfo
