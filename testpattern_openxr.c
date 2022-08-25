@@ -713,9 +713,10 @@ typedef struct view_configuration_info {
      XrViewConfigurationType xr_vct;
      uint32_t view_count;
      XrViewConfigurationView *vcvs;
-     unsigned char use_multiview;
      uint32_t image_count;
      imgsize* image_sizes;
+     //PLACE 2 I AM WORKING
+     unsigned char* use_multiview;
      uint32_t* image_layers;
 } view_configuration_info;
 
@@ -2447,16 +2448,21 @@ void zero_fill_uint32(size_t count, uint32_t* uints){
 // without having to use malloc, realloc, or having an array size larger than the actual amount of images
 //If this function is modified, it is likely that fill_multiview_image_counts should be modified at the same time, as they share essentially the same algorithm
 //One image, per resolution
+//TODO: Actually, we need more than one image per resolution if there are more than 8 multiview images for it
+//Rename resolution_count to resimg_count
 void get_multiview_image_count(view_configuration_info* vc_info){
      uint32_t view_count = vc_info->view_count;
      XrViewConfigurationView* vcvs = vc_info->vcvs;
+     //Equivilent to vc_info->image_sizes
      uint32_t widths[view_count];
      uint32_t heights[view_count];
-     //resolutinos_count is equivilent to resolutions_added in fill_multiview_image_counts
+     //Equivilent to vc_info->image_layers
+     uint32_t layers_per_res[view_count];
+     //resolution_count is equivilent to resolutions_added in fill_multiview_image_counts
      uint32_t resolution_count = 0;
      for (uint32_t i = 0; i<view_count; i++){
 	  unsigned char found_match = 0;
-	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resolution_count);
+	  fprintf(stderr, "Scanning for existing resolutions for view %d in %d resolutions...\n", i, resimg_count);
 	  uint32_t j;
 	  for (j = 0; j<resolution_count&&!found_match; j++){
 	       if (vcvs[i].recommendedImageRectWidth == widths[j] && vcvs[i].recommendedImageRectHeight == heights[j]){
@@ -2465,7 +2471,8 @@ void get_multiview_image_count(view_configuration_info* vc_info){
 	       }
 	  }
 	  if (found_match){
-	       fprintf(stderr, "Found match for view %d in resolution %d: %dx%d!\n", i, j, widths[j], heights[j]);
+	       layers_per_res[j]++;
+	       fprintf(stderr, "Found match %d for view %d in resolution %d: %dx%d!\n", layers_per_res[j], i, j, widths[j], heights[j]);
 	  } else {
 	       widths[resolution_count] = vcvs[i].recommendedImageRectWidth;
 	       heights[resolution_count] = vcvs[i].recommendedImageRectHeight;
@@ -2473,11 +2480,21 @@ void get_multiview_image_count(view_configuration_info* vc_info){
 	       resolution_count++;
 	  }
      }
-     vc_info->image_count = resolution_count;
+     //PLACE 4 I AM WORKING
+     //HERE IS WHERE I AM WORKING
+     //We need to split resolutions_added into resimg_count, such that there is one resimg, per 8 image layers that share the same resolution (due to multiview limit of 8 layers per multiview)
+     //We will then need to go to the graphics pipeline creation thread "PLACE 1 I AM WORKING" and ensure that there is one render_pass_createinfo per resimg
+     //In "PLACE 2 I AM WORKING", we are switching use_multiview to be an array per each image, instead of one value.
+     //We may want to replace this with a pViewMasks...
+     //OH! Is subpassCount... should we have one per each image that shares the same resolution? Is that how one uses more than 8?
+     //FIGURE THIS OUT
+     //PLACE 3 I AM WORKING is another place, where a frame should be open. It is important for understanding the flow of variables of how many images there are
+     vc_info->image_count = resimg_count;
 }
 
 //Scan for resolutions, and put them in the image_sizes array
 //     and, for each image size, count how many images share it so we can add that many layers, for each resolution
+//  Edit: If there are more than 8 image layers per resimg, add a new resimg per each 8
 //For each image, the layer count of it should coorespond to however many images share that resolution.
 //Warning: vc_info->needed_image_sizes[] and vc_info->needed_image_layers[] both must be at least resolution_count long
 //If this function is modified, it is likely that get_multiview_image_count should be modified at the same time, as they share essentially the same algorithm
@@ -3037,6 +3054,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      
 	  time_message("Retrieved current XrTime");
 
+	  //TODO: Remove this code and commented out XrView xr_views[view_count] from earlier
 	  //Finally get the view offsets
 	  /*struct XrViewLocateInfo view_locate_info = {
 	       .type = XR_TYPE_VIEW_LOCATE_INFO,
@@ -3075,7 +3093,10 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  //So no need for one for each view?
 	  //Reference uses 1, so I will try it
 	  multiview_createinfo.subpassCount = subpass_count;
-	  //TODO: On second thought, I don't think this is how view masks work
+	  //Create view masks and link them
+	  for (uint32_t i=0; i<subpass_count; i++){
+	       //Huh... should I have one subpass per render pass? TODO: Look for where multiview is used. Maybe there should be one multiview structure per render pass. 
+	  }
 	  multiview_createinfo.pViewMasks = view_masks;
 	  //There are this many view offsets therefore it must be equivilent to view_count?
 	  //dependency_count = view_count;
@@ -3148,6 +3169,9 @@ void *create_graphics_pipeline_thread(void *in_void){
 	  .subpassCount = 1,
 	  .pSubpasses = &subpasses[0],
 	  //TODO: Figure out what this does
+	  //Answer for multiview:
+	  //> There should be one subpass, and no subpass dependencies are needed because there's just 1 subpass
+	  //-- https://discord.com/channels/556527313823596604/760868127415336990/1006026704172617788
 	  .dependencyCount = dependency_count,
 	  //TODO: If enable multiview, make this as dependencies
 	  //Otherwise, fails with:
@@ -3163,6 +3187,7 @@ void *create_graphics_pipeline_thread(void *in_void){
      //and since each framebuffer requires a width and height
      //looks like (assuming we don't find some workaround by using scissors and such to use only part of a framebuffer for smaller view) we will need to create one render pass per image attachment!
      for (uint32_t i=0; i<pipelines_count; i++){
+	  //PLACE 1 I AM WORKING
 	  render_pass_createinfo.attachmentCount = vc_info->image_layers[i];
 	  vk_result = vkCreateRenderPass(vk_device, &render_pass_createinfo, NULL, &render_passes[i]);
 	  if (vk_result<0){
@@ -3507,6 +3532,7 @@ int main (int argc, char **argv) {
      //Fix inconsistency between location of vk_pipelines for pipeline creation thread and vk_pipeline_coun
      VkPipeline vk_pipelines[vc_info.image_count];
      {
+	  //PLACE 3 I AM WORKING
 	  uint32_t pipeline_count = vc_info.image_count;
 	  for (uint32_t i=0; i<pipeline_count; i++){
 	       vk_pipelines[i] = VK_NULL_HANDLE;
